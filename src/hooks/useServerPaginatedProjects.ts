@@ -55,7 +55,7 @@ export function useServerPaginatedProjects(
     }
     const timer = window.setTimeout(() => {
       setDebouncedSearch(trimmed);
-    }, 350);
+    }, 600);
     return () => window.clearTimeout(timer);
   }, [searchQuery]);
 

@@ -24,7 +24,6 @@ import {
   saveBeiDraft,
 } from '../utils/beiDrafts';
 import {
-  clearAllSampleProjects,
   createBeiProject,
   createBeiProjectsBatch,
   emptyRecycleBin,
@@ -87,22 +86,6 @@ export function NpdPortal({
 
   useEffect(() => {
     setDrafts(loadBeiDrafts(session.workspaceId));
-    // Silently purge any leftover legacy sample-* records once per browser per workspace
-    const purgedKey = `eprod_sample_purged_${session.workspaceId}`;
-    try {
-      if (window.localStorage.getItem(purgedKey) === '1') return;
-    } catch {
-      // ignore storage errors
-    }
-    void clearAllSampleProjects(session)
-      .then(() => {
-        try {
-          window.localStorage.setItem(purgedKey, '1');
-        } catch {
-          // ignore storage errors
-        }
-      })
-      .catch(() => undefined);
   }, [session.workspaceId]);
 
   useEffect(() => {

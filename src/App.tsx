@@ -45,7 +45,7 @@ import {
 } from './utils/theme';
 
 const SESSION_STORAGE_KEY = 'bei_drawing_session_v1';
-const HIDDEN_TAB_PAUSE_MS = 60 * 1000;
+const HIDDEN_TAB_PAUSE_MS = 10 * 60 * 1000;
 
 function loadStoredSession(): BeiSession | null {
   try {

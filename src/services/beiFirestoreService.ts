@@ -25,6 +25,7 @@ import {
   broadcastCrossTab,
   CACHE_TTL,
   dedupeInFlight,
+  getInFlightPromise,
   invalidateWorkspaceProjectCaches,
   readCachedValue,
   readIdbCache,
@@ -1393,14 +1394,30 @@ export async function fetchWorkspaceStatusCounts(
       const colRef = collection(db, WORKSPACE_COLLECTION, workspaceId, 'projects');
       const colPath = `${WORKSPACE_COLLECTION}/${workspaceId}/projects`;
 
-      // Reuse exact live active queue when complete (< ACTIVE_QUEUE_LIMIT) to cut 8 count queries down to 3
+      // Reuse exact live active queue when complete (< ACTIVE_QUEUE_LIMIT) to cut 6 count queries down to 3
       const cachedQueue = !options.forceRefresh ? getCachedActiveQueueProjects(workspaceId) : null;
-      const activeSource =
+      let activeSource: ProjectRecord[] | null =
         options.activeQueueHint && options.activeQueueHint.length < ACTIVE_QUEUE_LIMIT
           ? options.activeQueueHint
           : cachedQueue && cachedQueue.items.length < ACTIVE_QUEUE_LIMIT
             ? cachedQueue.items
             : null;
+
+      if (!activeSource && !options.forceRefresh) {
+        const inFlightQueue = getInFlightPromise<ProjectRecord[]>(
+          `activeQueue:${workspaceId}:${ACTIVE_QUEUE_LIMIT}`
+        );
+        if (inFlightQueue) {
+          try {
+            const resolvedQueue = await inFlightQueue;
+            if (resolvedQueue.length < ACTIVE_QUEUE_LIMIT) {
+              activeSource = resolvedQueue;
+            }
+          } catch {
+            // fallback to full count queries
+          }
+        }
+      }
 
       try {
         let open: number;
@@ -1579,6 +1596,19 @@ export async function fetchFilteredProjectsCount(
     if (cachedCounts && !cachedCounts.expired) {
       const derived = deriveCountFromStatusCounts(cachedCounts.value, filter);
       if (derived !== null) return derived;
+    }
+    // Wait for an in-flight WorkspaceStatusCounts query to avoid firing a duplicate getCountFromServer on cold mount
+    const inFlightCounts =
+      getInFlightPromise<WorkspaceStatusCounts>(`counts:${workspaceId}:c`) ??
+      getInFlightPromise<WorkspaceStatusCounts>(`counts:${workspaceId}:f`);
+    if (inFlightCounts) {
+      try {
+        const resolvedCounts = await inFlightCounts;
+        const derived = deriveCountFromStatusCounts(resolvedCounts, filter);
+        if (derived !== null) return derived;
+      } catch {
+        // fallback to direct count query
+      }
     }
     const cached = readCachedValue<number>(cacheKey);
     if (cached && !cached.expired) {
@@ -1911,6 +1941,11 @@ export async function searchProjectsByRequest(
     } catch (err) {
       handleFirestoreError(err, OperationType.LIST, colPath);
     }
+  }
+
+  // Guard against accidental 1-character non-numeric full-collection scans
+  if (q.length < 2) {
+    return [];
   }
 
   // Fallback for substring text search across Assy/Customer/Model/PIC/RFQ by explicit user request

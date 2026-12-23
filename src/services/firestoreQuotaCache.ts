@@ -14,14 +14,14 @@ const IDB_STORE = 'kv';
 const CHANNEL_NAME = 'eprod_firestore_sync_v1';
 
 export const CACHE_TTL = {
-  STATUS_COUNTS_MS: 5 * 60 * 1000, // 5 min across F5 reloads & view switches
-  FILTERED_COUNT_MS: 5 * 60 * 1000, // 5 min
-  ACTIVE_PAGE_MS: 3 * 60 * 1000, // 3 min for mixed/open paginated pages
-  CLOSED_ARCHIVE_PAGE_MS: 15 * 60 * 1000, // 15 min for immutable closed history pages
-  ACTIVE_QUEUE_COOLDOWN_MS: 45 * 1000, // 45s F5 refresh-storm shield before re-attaching onSnapshot
-  ACTIVE_QUEUE_STALE_MS: 5 * 60 * 1000, // 5 min fallback display freshness
-  CREDENTIAL_MS: 5 * 60 * 1000, // 5 min credential check cache
-  FULL_CATALOG_MS: 15 * 60 * 1000, // 15 min IndexedDB cache for full 1,442 dataset
+  STATUS_COUNTS_MS: 30 * 60 * 1000, // 30 min across F5 reloads & view switches (invalidated immediately on writes)
+  FILTERED_COUNT_MS: 30 * 60 * 1000, // 30 min
+  ACTIVE_PAGE_MS: 10 * 60 * 1000, // 10 min for mixed/open paginated pages
+  CLOSED_ARCHIVE_PAGE_MS: 60 * 60 * 1000, // 60 min for immutable closed history pages
+  ACTIVE_QUEUE_COOLDOWN_MS: 5 * 60 * 1000, // 5 min F5 & tab-return storm shield before re-attaching onSnapshot
+  ACTIVE_QUEUE_STALE_MS: 30 * 60 * 1000, // 30 min fallback display freshness
+  CREDENTIAL_MS: 30 * 60 * 1000, // 30 min credential check cache (evicted on Admin license edits)
+  FULL_CATALOG_MS: 60 * 60 * 1000, // 60 min IndexedDB cache for full 1,442 dataset
   PHOTO_MS: 7 * 24 * 60 * 60 * 1000, // 7 days for strictly immutable photos
   MANUAL_REFRESH_COOLDOWN_MS: 4 * 1000, // 4s anti-spam guard on Refresh clicks
 } as const;
@@ -95,6 +95,11 @@ export function broadcastCrossTab(
   } catch {
     // ignore closed channel errors
   }
+}
+
+/** Returns an existing in-flight promise by key if one is currently running. */
+export function getInFlightPromise<T>(key: string): Promise<T> | undefined {
+  return inFlightMap.get(key) as Promise<T> | undefined;
 }
 
 /** Deduplicates identical concurrent async requests so parallel mounts only hit Firestore once. */

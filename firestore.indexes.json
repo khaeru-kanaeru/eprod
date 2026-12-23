@@ -320,6 +320,13 @@
         { "fieldPath": "workspaceId", "order": "ASCENDING" },
         { "fieldPath": "id", "order": "ASCENDING" }
       ]
+    },
+    {
+      "collectionGroup": "licenses",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "workspaceId", "order": "ASCENDING" }
+      ]
     }
   ],
   "fieldOverrides": []
