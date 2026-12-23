@@ -42,9 +42,10 @@ service cloud.firestore {
     }
 
     function isActiveAdminCred(pin, workspaceId) {
+      let cred = getCredData(pin);
       return credExists(pin) &&
-        isActiveCredInWorkspace(getCredData(pin), workspaceId) &&
-        getCredData(pin).role == 'admin';
+        isActiveCredInWorkspace(cred, workspaceId) &&
+        cred.role == 'admin';
     }
 
     function isOptString(val, maxLen) {
@@ -622,11 +623,19 @@ service cloud.firestore {
             );
         }
 
-        function isActiveNpdCred(pin) {
-          let cred = getCredData(pin);
-          return credExists(pin) &&
-            isActiveCredInWorkspace(cred, workspaceId) &&
-            cred.role == 'npd';
+        function canCreateProject(data) {
+          let actor = data.actorCode;
+          let cred = getCredData(actor);
+          return credExists(actor) &&
+            isActiveCredInWorkspace(cred, workspaceId) && (
+              cred.role == 'admin' ||
+              (
+                cred.role == 'npd' &&
+                data.status == 'open' &&
+                data.breakdownClosedAtMs == null &&
+                data.sentToMktAtMs == null
+              )
+            );
         }
 
         allow get: if isValidWorkspaceId(workspaceId) && isValidId(projectId);
@@ -638,15 +647,8 @@ service cloud.firestore {
           isValidSectionsMap(request.resource.data.engProdSections) &&
           request.resource.data.createdAt == request.time &&
           request.resource.data.updatedAt == request.time &&
-          request.resource.data.isDeleted == false && (
-            (
-              request.resource.data.status == 'open' &&
-              request.resource.data.breakdownClosedAtMs == null &&
-              request.resource.data.sentToMktAtMs == null &&
-              isActiveNpdCred(request.resource.data.actorCode)
-            ) ||
-            isActiveAdminCred(request.resource.data.actorCode, workspaceId)
-          );
+          request.resource.data.isDeleted == false &&
+          canCreateProject(request.resource.data);
         allow update: if isValidWorkspaceId(workspaceId) &&
           isValidId(projectId) &&
           isValidProjectFields(request.resource.data) &&

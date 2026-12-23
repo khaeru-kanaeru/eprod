@@ -34,7 +34,7 @@ export class ErrorBoundary extends React.Component<
         if (parsed.error) {
           if (parsed.error.includes('does not exist')) {
             friendlyMessage =
-              'Database Firestore "(default)" belum dibuat di project Firebase Anda. Buka Firebase Console → Build → Firestore Database → Create database, lalu muat ulang aplikasi.';
+              'Database Firestore "default" belum dibuat di project Firebase Anda. Buka Firebase Console → Build → Firestore Database → Create database, lalu muat ulang aplikasi.';
           } else {
             friendlyMessage = `Kesalahan sinkronisasi (${parsed.operationType || 'firestore'}): ${parsed.error}`;
           }
