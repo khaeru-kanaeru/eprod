@@ -1,0 +1,2 @@
+export const MONTHLY_CAPACITY_CCT = 8400;
+export const WEEKLY_CAPACITY_CCT = 2100;

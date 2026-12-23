@@ -1,0 +1,1490 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+@custom-variant matcha (&:where(.theme-strawberry-matcha, .theme-strawberry-matcha *));
+
+@theme {
+  --font-display: "Outfit", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "Public Sans", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+@layer base {
+  :root {
+    --bg-canvas: #f4f7fc;
+    --bg-surface: #ffffff;
+    --bg-subtle: #eef3fa;
+    --border-hairline: #d8e2f0;
+    --border-strong: #b9c9e0;
+    --navy-ink: #0b162c;
+    --navy-mid: #152544;
+    --text-primary: #0b162c;
+    --text-secondary: #3b4b68;
+    --text-muted: #64748b;
+    --brand-cyan: #00c6ff;
+    --brand-azure: #1d6bff;
+    --brand-indigo: #4338ca;
+    --accent-prod: #ea580c;
+    --accent-success: #059669;
+    --accent-warning: #d97706;
+    --accent-danger: #dc2626;
+  }
+
+  html.dark {
+    --bg-canvas: #0a101e;
+    --bg-surface: #111b2e;
+    --bg-subtle: #162238;
+    --border-hairline: #253654;
+    --border-strong: #364e78;
+    --navy-ink: #f1f5f9;
+    --navy-mid: #1d2c47;
+    --text-primary: #f1f5f9;
+    --text-secondary: #cbd5e1;
+    --text-muted: #94a3b8;
+    --brand-cyan: #38bdf8;
+    --brand-azure: #60a5fa;
+    --brand-indigo: #a5b4fc;
+    --accent-prod: #fb923c;
+    --accent-success: #34d399;
+    --accent-warning: #fbbf24;
+    --accent-danger: #f87171;
+  }
+
+  html.theme-strawberry-matcha {
+    --bg-canvas: #f4f7ec;
+    --bg-surface: #fffdfb;
+    --bg-subtle: #eaf1df;
+    --border-hairline: #cde0be;
+    --border-strong: #adc698;
+    --navy-ink: #1f301d;
+    --navy-mid: #273e25;
+    --text-primary: #1f301d;
+    --text-secondary: #3b5238;
+    --text-muted: #596d54;
+    --brand-cyan: #76a665;
+    --brand-azure: #3b6e36;
+    --brand-indigo: #c7385b;
+    --accent-prod: #c7385b;
+    --accent-success: #2c6e3b;
+    --accent-warning: #b45309;
+    --accent-danger: #be123c;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    line-height: 1.5;
+    min-height: 100vh;
+    overflow-x: hidden;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    transition: background-color 180ms ease, color 180ms ease;
+  }
+}
+
+/* Cool-Ice Precision Canvas matching ENDOC Logo */
+.app-canvas {
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+}
+
+/* Geometric Precision Display Typography matching ENDOC Wordmark */
+.font-display,
+.font-editorial {
+  font-family: var(--font-display);
+  letter-spacing: -0.02em;
+}
+
+/* Signature ENDOC Logo Cyan -> Azure -> Royal Indigo Gradient */
+.endoc-gradient {
+  background: linear-gradient(135deg, #00c6ff 0%, #1d6bff 52%, #4338ca 100%);
+}
+
+.endoc-gradient-bar {
+  background: linear-gradient(90deg, #00c6ff 0%, #1d6bff 55%, #4338ca 100%);
+}
+
+.endoc-gradient-text {
+  background: linear-gradient(120deg, #00a8e8 0%, #1d6bff 52%, #4338ca 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* Precision ENDOC Navigation & Toolbar Surfaces */
+.glass-header-prod {
+  background-color: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid #d8e2f0;
+  box-shadow: 0 1px 2px rgba(11, 22, 44, 0.04);
+}
+
+.glass-header-eng {
+  background-color: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid #d8e2f0;
+  box-shadow: 0 1px 2px rgba(11, 22, 44, 0.04);
+}
+
+.glass-subbar {
+  position: relative;
+  z-index: 30;
+  background-color: #f8fafd;
+  border-bottom: 1px solid #d8e2f0;
+}
+
+.glass-panel {
+  background-color: #ffffff;
+  border: 1px solid #d8e2f0;
+  box-shadow:
+    0 1px 2px rgba(11, 22, 44, 0.04),
+    0 4px 16px -4px rgba(11, 22, 44, 0.04);
+}
+
+.glass-card {
+  background-color: #ffffff;
+  border: 1px solid #d8e2f0;
+}
+
+.endoc-modal-frame,
+.exhibition-frame {
+  background-color: #ffffff;
+  border: 1px solid #cfdced;
+  box-shadow:
+    0 20px 50px -12px rgba(11, 22, 44, 0.2),
+    0 4px 12px -2px rgba(11, 22, 44, 0.08);
+}
+
+/* Subtle Tinted Surfaces */
+.card-backdrop-orange {
+  background-color: #fffaf5;
+}
+
+.card-backdrop-blue {
+  background-color: #f4f8ff;
+}
+
+.card-backdrop-neutral {
+  background-color: #f8fafd;
+}
+
+.font-mono-tabular {
+  font-family: "Public Sans", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+  letter-spacing: 0.005em;
+}
+
+.tabular-nums-strict {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Precision Cool-Navy Scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(11, 22, 44, 0.18);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(29, 107, 255, 0.42);
+}
+
+@keyframes modalEnter {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.995);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes toastEnter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes dockPeekLeft {
+  0%,
+  64%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  74% {
+    transform: translate3d(-14px, 0, 0);
+  }
+  82% {
+    transform: translate3d(-6px, 0, 0);
+  }
+  90% {
+    transform: translate3d(-12px, 0, 0);
+  }
+}
+
+.animate-modal-enter {
+  animation: modalEnter 0.14s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.animate-toast-enter {
+  animation: toastEnter 0.16s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.animate-dock-peek {
+  animation: dockPeekLeft 5.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.dock-peek-wrap:hover .animate-dock-peek,
+.animate-dock-peek:hover,
+.animate-dock-peek.is-dragging {
+  animation-play-state: paused;
+}
+
+/* PIC ENG Upright Elongated Hexagon Section Selector */
+@keyframes sectionBladeSlideIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 56px, 0) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.section-blade-deck {
+  isolation: isolate;
+}
+
+.section-blade-slot {
+  will-change: transform, opacity;
+  animation: sectionBladeSlideIn 560ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.section-blade-slot:nth-child(1) {
+  animation-delay: 40ms;
+}
+.section-blade-slot:nth-child(2) {
+  animation-delay: 110ms;
+}
+.section-blade-slot:nth-child(3) {
+  animation-delay: 180ms;
+}
+.section-blade-slot:nth-child(4) {
+  animation-delay: 250ms;
+}
+.section-blade-slot:nth-child(5) {
+  animation-delay: 320ms;
+}
+.section-blade-slot:nth-child(6) {
+  animation-delay: 390ms;
+}
+.section-blade-slot:nth-child(7) {
+  animation-delay: 460ms;
+}
+.section-blade-slot:nth-child(8) {
+  animation-delay: 530ms;
+}
+.section-blade-slot:nth-child(9) {
+  animation-delay: 600ms;
+}
+
+.section-blade-trigger {
+  transform: translate3d(0, 0, 0);
+  filter: drop-shadow(0 8px 16px rgba(11, 22, 44, 0.22));
+  will-change: transform, filter;
+  transition:
+    transform 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    filter 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.section-blade-trigger:hover,
+.section-blade-trigger:focus-visible {
+  transform: translate3d(0, -18px, 0);
+  filter: drop-shadow(0 20px 30px rgba(29, 107, 255, 0.36));
+}
+
+.section-blade-bg {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: linear-gradient(180deg, #102849 0%, #0d2240 55%, #09182e 100%);
+  clip-path: polygon(50% 0%, 100% 5.5%, 100% 94.5%, 50% 100%, 0% 94.5%, 0% 5.5%);
+  transition: background 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.section-blade-bg::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, #00b8f4 0%, #1d6bff 52%, #3b32b8 100%);
+  opacity: 0;
+  transition: opacity 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.section-blade-bg::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    115deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.28) 48%,
+    transparent 76%
+  );
+  transform: translate3d(-135%, 0, 0);
+  transition: transform 520ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
+.section-blade-trigger:hover .section-blade-bg::before,
+.section-blade-trigger:focus-visible .section-blade-bg::before {
+  opacity: 1;
+}
+
+.section-blade-trigger:hover .section-blade-bg::after,
+.section-blade-trigger:focus-visible .section-blade-bg::after {
+  transform: translate3d(135%, 0, 0);
+}
+
+.section-blade-content {
+  clip-path: polygon(50% 0%, 100% 5.5%, 100% 94.5%, 50% 100%, 0% 94.5%, 0% 5.5%);
+}
+
+.section-blade-vertical-title {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.08) 0%,
+    rgba(255, 255, 255, 0.36) 46%,
+    rgba(255, 255, 255, 0.78) 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  transition:
+    background 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.section-blade-trigger:hover .section-blade-vertical-title,
+.section-blade-trigger:focus-visible .section-blade-vertical-title {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.24) 0%,
+    rgba(255, 255, 255, 0.64) 48%,
+    rgba(255, 255, 255, 0.96) 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* ============================================================================
+   DARK THEME — WCAG AA/AAA High-Contrast Slate & Azure Surfaces
+   Preserves .text-white on solid CTAs and keeps .ender-paper-sheet paper-white
+   ============================================================================ */
+html.dark .glass-header-prod,
+html.dark .glass-header-eng {
+  background-color: rgba(15, 23, 42, 0.94);
+  border-bottom-color: #253654;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+
+html.dark .glass-subbar {
+  background-color: #131f35;
+  border-bottom-color: #253654;
+}
+
+html.dark .glass-panel {
+  background-color: #111b2e;
+  border-color: #253654;
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.35),
+    0 8px 24px -6px rgba(0, 0, 0, 0.45);
+}
+
+html.dark .glass-card {
+  background-color: #111b2e;
+  border-color: #253654;
+}
+
+html.dark .endoc-modal-frame,
+html.dark .exhibition-frame {
+  background-color: #111b2e;
+  border-color: #32486d;
+  box-shadow:
+    0 24px 60px -12px rgba(0, 0, 0, 0.72),
+    0 4px 16px -2px rgba(0, 0, 0, 0.45);
+}
+
+html.dark .card-backdrop-orange {
+  background-color: #1c1921;
+}
+
+html.dark .card-backdrop-blue {
+  background-color: #132038;
+}
+
+html.dark .card-backdrop-neutral {
+  background-color: #141f34;
+}
+
+html.dark .endoc-gradient-text {
+  background: linear-gradient(120deg, #38bdf8 0%, #60a5fa 52%, #a5b4fc 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* Keep ENDOC dark-navy wordmark crisp on dark headers */
+html.dark img[alt="ENDOC"] {
+  background-color: rgba(248, 250, 252, 0.96);
+  padding: 3px 8px;
+  border-radius: 7px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+}
+
+/* Dark scrollbars */
+html.dark ::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.28);
+}
+html.dark ::-webkit-scrollbar-thumb:hover {
+  background: rgba(96, 165, 250, 0.55);
+}
+
+/* Dark Mode Surface Mapping (excluding printable paper sheet & explicit toast buttons) */
+html.dark :where(.bg-white, .bg-white\/95, .bg-white\/92, .bg-white\/90, .bg-white\/85, .bg-white\/80, .bg-white\/75, .bg-white\/70, .bg-white\/65):not(.ender-paper-sheet):not(.ender-paper-sheet *):not(.toast-action-btn) {
+  background-color: #111b2e;
+}
+
+html.dark :where(.bg-\[\#F8FAFD\], .bg-\[\#F4F7FC\], .bg-\[\#F8FAFC\], .bg-slate-50, .bg-slate-50\/80, .bg-slate-50\/70, .bg-slate-50\/50):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  background-color: #162238;
+}
+
+html.dark :where(.bg-\[\#EEF3FA\], .bg-\[\#F1F5F9\], .bg-slate-100, .bg-slate-100\/90, .bg-slate-100\/80, .bg-slate-200, .bg-\[\#E2E8F0\]):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  background-color: #1c2b45;
+}
+
+html.dark :where(.bg-\[\#0B162C\], .bg-slate-900, .bg-\[\#0F172A\]):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  background-color: #1a2842;
+}
+
+/* Dark Mode Hover Surfaces */
+html.dark :where(.hover\:bg-\[\#F8FAFD\], .hover\:bg-\[\#EEF3FA\], .hover\:bg-slate-50, .hover\:bg-slate-100, .hover\:bg-slate-100\/90, .hover\:bg-slate-200, .hover\:bg-white):not(.ender-paper-sheet):not(.ender-paper-sheet *):hover {
+  background-color: #213250;
+}
+
+html.dark :where(.hover\:bg-\[\#EFF6FF\], .hover\:bg-blue-50, .hover\:bg-blue-100, .hover\:bg-sky-50):not(.ender-paper-sheet):not(.ender-paper-sheet *):hover {
+  background-color: rgba(59, 130, 246, 0.22);
+}
+
+html.dark :where(.hover\:bg-emerald-50, .hover\:bg-emerald-100, .hover\:bg-emerald-100\/70):not(.ender-paper-sheet):not(.ender-paper-sheet *):hover {
+  background-color: rgba(16, 185, 129, 0.22);
+}
+
+html.dark :where(.hover\:bg-amber-50, .hover\:bg-amber-100, .hover\:bg-orange-50, .hover\:bg-orange-100):not(.ender-paper-sheet):not(.ender-paper-sheet *):hover {
+  background-color: rgba(245, 158, 11, 0.22);
+}
+
+html.dark :where(.hover\:bg-red-50, .hover\:bg-red-100, .hover\:bg-rose-50, .hover\:bg-rose-100):not(.ender-paper-sheet):not(.ender-paper-sheet *):hover {
+  background-color: rgba(244, 63, 94, 0.22);
+}
+
+/* Dark Mode Semantic Tinted Surfaces (Badges, Alert Banners, Highlights) */
+html.dark :where(.bg-\[\#EFF6FF\], .bg-\[\#F4F8FF\], .bg-blue-50, .bg-blue-50\/80, .bg-blue-50\/70, .bg-blue-50\/60, .bg-blue-100, .bg-blue-100\/90, .bg-sky-50, .bg-sky-100):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  background-color: rgba(59, 130, 246, 0.16);
+}
+
+html.dark :where(.bg-emerald-50, .bg-emerald-50\/90, .bg-emerald-50\/80, .bg-emerald-50\/70, .bg-emerald-50\/60, .bg-emerald-50\/45, .bg-emerald-100, .bg-emerald-100\/90, .bg-\[\#ECFDF5\]):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  background-color: rgba(16, 185, 129, 0.16);
+}
+
+html.dark :where(.bg-teal-50, .bg-teal-100, .bg-\[\#F0FDFA\]):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  background-color: rgba(20, 184, 166, 0.18);
+}
+
+html.dark :where(.bg-amber-50, .bg-amber-50\/90, .bg-amber-50\/80, .bg-amber-50\/70, .bg-amber-100, .bg-\[\#FFFBEB\]):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  background-color: rgba(245, 158, 11, 0.16);
+}
+
+html.dark :where(.bg-orange-50, .bg-orange-50\/80, .bg-orange-100, .bg-\[\#FFF7ED\], .bg-\[\#FFFAF5\]):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  background-color: rgba(249, 115, 22, 0.16);
+}
+
+html.dark :where(.bg-red-50, .bg-red-50\/90, .bg-red-50\/80, .bg-red-50\/70, .bg-red-100, .bg-rose-50, .bg-rose-100, .bg-\[\#FEF2F2\]):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  background-color: rgba(244, 63, 94, 0.18);
+}
+
+html.dark :where(.bg-indigo-50, .bg-indigo-100, .bg-violet-50, .bg-violet-100, .bg-purple-50, .bg-purple-100):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  background-color: rgba(139, 92, 246, 0.18);
+}
+
+/* Dark Mode Text Mapping — Never touches .text-white */
+html.dark :where(.text-\[\#0B162C\], .text-\[\#0F172A\], .text-\[\#152544\], .text-slate-900, .text-slate-800):not(.ender-paper-sheet):not(.ender-paper-sheet *):not(.toast-action-btn) {
+  color: #f1f5f9;
+}
+
+html.dark :where(.text-\[\#3B4B68\], .text-\[\#334155\], .text-\[\#475569\], .text-slate-700, .text-slate-600):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  color: #cbd5e1;
+}
+
+html.dark :where(.text-\[\#64748B\], .text-\[\#94A3B8\], .text-slate-500, .text-slate-400):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  color: #94a3b8;
+}
+
+html.dark :where(.text-\[\#1D6BFF\], .text-\[\#1557D0\], .text-\[\#1E40AF\], .text-blue-700, .text-blue-800, .text-blue-600, .text-sky-700, .text-sky-800):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  color: #60a5fa;
+}
+
+html.dark :where(.text-\[\#059669\], .text-\[\#047857\], .text-\[\#065F46\], .text-emerald-700, .text-emerald-800, .text-emerald-900, .text-emerald-600, .text-teal-700):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  color: #6ee7b7;
+}
+
+html.dark :where(.text-\[\#0F766E\], .text-\[\#0D9488\], .text-teal-800):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  color: #5eead4;
+}
+
+html.dark :where(.text-\[\#D97706\], .text-\[\#B45309\], .text-\[\#92400E\], .text-amber-700, .text-amber-800, .text-amber-900, .text-amber-600):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  color: #fcd34d;
+}
+
+html.dark :where(.text-\[\#EA580C\], .text-\[\#C2410C\], .text-\[\#9A3412\], .text-orange-700, .text-orange-800, .text-orange-600):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  color: #fdba74;
+}
+
+html.dark :where(.text-\[\#DC2626\], .text-\[\#B91C1C\], .text-\[\#991B1B\], .text-red-700, .text-red-800, .text-red-600, .text-rose-700, .text-rose-800, .text-rose-600):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  color: #fda4af;
+}
+
+html.dark :where(.text-\[\#4338CA\], .text-indigo-700, .text-indigo-800, .text-indigo-600, .text-violet-700, .text-violet-800, .text-purple-700):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  color: #c4b5fd;
+}
+
+html.dark :where(.hover\:text-\[\#0B162C\], .hover\:text-slate-900, .hover\:text-slate-800):not(.ender-paper-sheet):not(.ender-paper-sheet *):hover {
+  color: #ffffff;
+}
+
+html.dark :where(.hover\:text-\[\#1D6BFF\], .hover\:text-blue-700, .hover\:text-blue-800):not(.ender-paper-sheet):not(.ender-paper-sheet *):hover {
+  color: #93c5fd;
+}
+
+html.dark :where(.hover\:text-emerald-900, .hover\:text-emerald-700, .group:hover .group-hover\:text-emerald-900):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  color: #a7f3d0;
+}
+
+/* Dark Mode Borders & Dividers */
+html.dark :where(.border-\[\#D8E2F0\], .border-\[\#E2E8F0\], .border-\[\#CFDCEE\], .border-\[\#CFDCED\], .border-slate-200, .border-slate-200\/90, .border-slate-200\/80, .border-slate-200\/70, .border-slate-100, .border-white\/95):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  border-color: #253654;
+}
+
+html.dark :where(.border-\[\#B9C9E0\], .border-\[\#CBD5E1\], .border-\[\#94A9C8\], .border-slate-300):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  border-color: #364e78;
+}
+
+html.dark :where(.border-blue-200, .border-blue-300, .border-sky-200, .border-\[\#BFDBFE\]):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  border-color: rgba(96, 165, 250, 0.36);
+}
+
+html.dark :where(.border-emerald-200, .border-emerald-300, .border-teal-200):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  border-color: rgba(52, 211, 153, 0.36);
+}
+
+html.dark :where(.border-amber-200, .border-amber-300, .border-orange-200, .border-orange-300):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  border-color: rgba(251, 191, 36, 0.36);
+}
+
+html.dark :where(.border-red-200, .border-red-300, .border-rose-200, .border-rose-300):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  border-color: rgba(251, 113, 133, 0.4);
+}
+
+html.dark :where(.border-indigo-200, .border-violet-200, .border-purple-200):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  border-color: rgba(167, 139, 250, 0.36);
+}
+
+html.dark :where(.divide-\[\#D8E2F0\], .divide-slate-200, .divide-slate-200\/60, .divide-slate-100):not(.ender-paper-sheet):not(.ender-paper-sheet *) > :not([hidden]) ~ :not([hidden]) {
+  border-color: #253654;
+}
+
+/* Dark Mode Form Inputs, Selects & Placeholders */
+html.dark :where(input, textarea, select):not(.ender-paper-sheet *) {
+  color-scheme: dark;
+}
+
+html.dark :where(input, textarea, select)::placeholder {
+  color: #7b8fa8;
+}
+
+html.dark select option,
+html.dark select optgroup {
+  background-color: #111b2e;
+  color: #f1f5f9;
+}
+html.dark select optgroup {
+  color: #93c5fd;
+  font-weight: 700;
+}
+
+/* Dark Mode Recharts Legibility */
+html.dark .recharts-cartesian-grid line {
+  stroke: #24344f;
+}
+html.dark .recharts-text,
+html.dark .recharts-cartesian-axis-tick-value {
+  fill: #94a3b8;
+}
+html.dark .recharts-default-tooltip {
+  background-color: #111b2e !important;
+  border-color: #364e78 !important;
+  color: #f1f5f9 !important;
+}
+
+/* ============================================================================
+   STRAWBERRY MATCHA THEME — Ceremonial Matcha Cream + Ripe Strawberry Berry
+   Verified WCAG AA/AAA Contrast across every surface, badge, text & header
+   ============================================================================ */
+html.theme-strawberry-matcha .endoc-gradient {
+  background: linear-gradient(135deg, #c7385b 0%, #9b4855 46%, #3b6e36 100%);
+}
+
+html.theme-strawberry-matcha .endoc-gradient-bar {
+  background: linear-gradient(90deg, #e05779 0%, #c7385b 42%, #4a7e43 100%);
+}
+
+html.theme-strawberry-matcha .endoc-gradient-text {
+  background: linear-gradient(120deg, #c7385b 0%, #a53052 46%, #2f652b 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+html.theme-strawberry-matcha .glass-header-prod,
+html.theme-strawberry-matcha .glass-header-eng {
+  background-color: rgba(255, 253, 251, 0.95);
+  border-bottom-color: #cde0be;
+  box-shadow: 0 1px 3px rgba(31, 48, 29, 0.05);
+}
+
+html.theme-strawberry-matcha .glass-subbar {
+  background-color: #eef4e4;
+  border-bottom-color: #cde0be;
+}
+
+html.theme-strawberry-matcha .glass-panel {
+  background-color: #fffdfb;
+  border-color: #cde0be;
+  box-shadow:
+    0 1px 3px rgba(31, 48, 29, 0.05),
+    0 6px 18px -6px rgba(31, 48, 29, 0.07);
+}
+
+html.theme-strawberry-matcha .glass-card {
+  background-color: #fffdfb;
+  border-color: #cde0be;
+}
+
+html.theme-strawberry-matcha .endoc-modal-frame,
+html.theme-strawberry-matcha .exhibition-frame {
+  background-color: #fffdfb;
+  border-color: #b7cea6;
+  box-shadow:
+    0 20px 50px -12px rgba(31, 48, 29, 0.22),
+    0 4px 12px -2px rgba(199, 56, 91, 0.09);
+}
+
+html.theme-strawberry-matcha .card-backdrop-orange {
+  background-color: #fdf2f5;
+}
+
+html.theme-strawberry-matcha .card-backdrop-blue {
+  background-color: #eff6e7;
+}
+
+html.theme-strawberry-matcha .card-backdrop-neutral {
+  background-color: #f4f8ec;
+}
+
+/* Strawberry Matcha Section Blades (Deep Ceremonial Matcha -> Berry Matcha Hover) */
+html.theme-strawberry-matcha .section-blade-bg {
+  background: linear-gradient(180deg, #2b4a28 0%, #223b20 55%, #192d17 100%);
+}
+html.theme-strawberry-matcha .section-blade-bg::before {
+  background: linear-gradient(180deg, #df5375 0%, #c7385b 48%, #3b6e36 100%);
+}
+html.theme-strawberry-matcha .section-blade-trigger:hover,
+html.theme-strawberry-matcha .section-blade-trigger:focus-visible {
+  filter: drop-shadow(0 20px 30px rgba(199, 56, 91, 0.34));
+}
+
+/* Strawberry Matcha Scrollbars */
+html.theme-strawberry-matcha ::-webkit-scrollbar-thumb {
+  background: rgba(59, 110, 54, 0.28);
+}
+html.theme-strawberry-matcha ::-webkit-scrollbar-thumb:hover {
+  background: rgba(199, 56, 91, 0.52);
+}
+
+/* Strawberry Matcha Surface Mapping */
+html.theme-strawberry-matcha :where(.bg-white, .bg-white\/95, .bg-white\/92, .bg-white\/90, .bg-white\/85, .bg-white\/80, .bg-white\/75, .bg-white\/70, .bg-white\/65):not(.ender-paper-sheet):not(.ender-paper-sheet *):not(.toast-action-btn) {
+  background-color: #fffdfb;
+}
+
+html.theme-strawberry-matcha :where(.bg-\[\#F8FAFD\], .bg-\[\#F4F7FC\], .bg-\[\#F8FAFC\], .bg-slate-50, .bg-slate-50\/80, .bg-slate-50\/70, .bg-slate-50\/50):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  background-color: #f2f6ea;
+}
+
+html.theme-strawberry-matcha :where(.bg-\[\#EEF3FA\], .bg-\[\#F1F5F9\], .bg-slate-100, .bg-slate-100\/90, .bg-slate-100\/80, .bg-slate-200, .bg-\[\#E2E8F0\]):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  background-color: #e6eed9;
+}
+
+/* Dark structural bars & solid primary buttons in Strawberry Matcha */
+html.theme-strawberry-matcha :where(.bg-\[\#0B162C\], .bg-slate-900, .bg-\[\#0F172A\]):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  background-color: #233821;
+}
+
+html.theme-strawberry-matcha :where(.bg-\[\#1D6BFF\], .bg-blue-600):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  background-color: #3b6e36;
+}
+html.theme-strawberry-matcha :where(.hover\:bg-\[\#1557D0\], .hover\:bg-blue-700):not(.ender-paper-sheet):not(.ender-paper-sheet *):hover {
+  background-color: #2d5729;
+}
+
+html.theme-strawberry-matcha :where(.bg-\[\#EA580C\], .bg-orange-600):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  background-color: #c7385b;
+}
+html.theme-strawberry-matcha :where(.hover\:bg-\[\#C2410C\], .hover\:bg-orange-700):not(.ender-paper-sheet):not(.ender-paper-sheet *):hover {
+  background-color: #a82a49;
+}
+
+/* Strawberry Matcha Hover Surfaces */
+html.theme-strawberry-matcha :where(.hover\:bg-\[\#F8FAFD\], .hover\:bg-\[\#EEF3FA\], .hover\:bg-slate-50, .hover\:bg-slate-100, .hover\:bg-slate-100\/90, .hover\:bg-slate-200):not(.ender-paper-sheet):not(.ender-paper-sheet *):hover {
+  background-color: #e2ecd3;
+}
+
+html.theme-strawberry-matcha :where(.hover\:bg-\[\#EFF6FF\], .hover\:bg-blue-50, .hover\:bg-blue-100, .hover\:bg-sky-50):not(.ender-paper-sheet):not(.ender-paper-sheet *):hover {
+  background-color: #dcebd0;
+}
+
+html.theme-strawberry-matcha :where(.hover\:bg-orange-50, .hover\:bg-orange-100, .hover\:bg-rose-50, .hover\:bg-rose-100):not(.ender-paper-sheet):not(.ender-paper-sheet *):hover {
+  background-color: #fae0e8;
+}
+
+/* Strawberry Matcha Semantic Tinted Badges & Highlights */
+html.theme-strawberry-matcha :where(.bg-\[\#EFF6FF\], .bg-\[\#F4F8FF\], .bg-blue-50, .bg-blue-50\/80, .bg-blue-50\/70, .bg-blue-50\/60, .bg-blue-100, .bg-blue-100\/90, .bg-sky-50, .bg-sky-100):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  background-color: #e8f2de;
+}
+
+html.theme-strawberry-matcha :where(.bg-emerald-50, .bg-emerald-50\/90, .bg-emerald-50\/80, .bg-emerald-50\/70, .bg-emerald-50\/60, .bg-emerald-50\/45, .bg-emerald-100, .bg-emerald-100\/90, .bg-\[\#ECFDF5\]):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  background-color: #dff2e3;
+}
+
+html.theme-strawberry-matcha :where(.bg-orange-50, .bg-orange-50\/80, .bg-orange-100, .bg-\[\#FFF7ED\], .bg-\[\#FFFAF5\]):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  background-color: #fdebf0;
+}
+
+html.theme-strawberry-matcha :where(.bg-amber-50, .bg-amber-50\/90, .bg-amber-50\/80, .bg-amber-50\/70, .bg-amber-100, .bg-\[\#FFFBEB\]):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  background-color: #fef3dc;
+}
+
+html.theme-strawberry-matcha :where(.bg-red-50, .bg-red-50\/90, .bg-red-50\/80, .bg-red-50\/70, .bg-red-100, .bg-rose-50, .bg-rose-100, .bg-\[\#FEF2F2\]):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  background-color: #fce6ec;
+}
+
+html.theme-strawberry-matcha :where(.bg-indigo-50, .bg-indigo-100, .bg-violet-50, .bg-violet-100, .bg-purple-50, .bg-purple-100):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  background-color: #f8eaf2;
+}
+
+/* Strawberry Matcha High-Contrast Text Mapping — Never touches .text-white */
+html.theme-strawberry-matcha :where(.text-\[\#0B162C\], .text-\[\#0F172A\], .text-\[\#152544\], .text-slate-900, .text-slate-800):not(.ender-paper-sheet):not(.ender-paper-sheet *):not(.toast-action-btn) {
+  color: #1f301d;
+}
+
+html.theme-strawberry-matcha :where(.text-\[\#3B4B68\], .text-\[\#334155\], .text-\[\#475569\], .text-slate-700, .text-slate-600):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  color: #3b5238;
+}
+
+html.theme-strawberry-matcha :where(.text-\[\#64748B\], .text-\[\#94A3B8\], .text-slate-500, .text-slate-400):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  color: #596d54;
+}
+
+html.theme-strawberry-matcha :where(.text-\[\#1D6BFF\], .text-\[\#1557D0\], .text-\[\#1E40AF\], .text-blue-700, .text-blue-800, .text-blue-600, .text-sky-700, .text-sky-800):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  color: #2c6028;
+}
+
+html.theme-strawberry-matcha :where(.text-\[\#059669\], .text-\[\#047857\], .text-\[\#065F46\], .text-emerald-700, .text-emerald-800, .text-emerald-900, .text-emerald-600, .text-teal-700, .text-teal-800, .text-\[\#0F766E\], .text-\[\#0D9488\]):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  color: #1b5e31;
+}
+
+html.theme-strawberry-matcha :where(.text-\[\#EA580C\], .text-\[\#C2410C\], .text-\[\#9A3412\], .text-orange-700, .text-orange-800, .text-orange-600):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  color: #b0284b;
+}
+
+html.theme-strawberry-matcha :where(.text-\[\#D97706\], .text-\[\#B45309\], .text-\[\#92400E\], .text-amber-700, .text-amber-800, .text-amber-900, .text-amber-600):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  color: #8f4a04;
+}
+
+html.theme-strawberry-matcha :where(.text-\[\#DC2626\], .text-\[\#B91C1C\], .text-\[\#991B1B\], .text-red-700, .text-red-800, .text-red-600, .text-rose-700, .text-rose-800, .text-rose-600):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  color: #a31b3b;
+}
+
+html.theme-strawberry-matcha :where(.text-\[\#4338CA\], .text-indigo-700, .text-indigo-800, .text-indigo-600, .text-violet-700, .text-violet-800, .text-purple-700):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  color: #842857;
+}
+
+/* Strawberry Matcha Borders & Dividers */
+html.theme-strawberry-matcha :where(.border-\[\#D8E2F0\], .border-\[\#E2E8F0\], .border-\[\#CFDCEE\], .border-\[\#CFDCED\], .border-slate-200, .border-slate-200\/90, .border-slate-200\/80, .border-slate-200\/70, .border-slate-100, .border-white\/95):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  border-color: #cde0be;
+}
+
+html.theme-strawberry-matcha :where(.border-\[\#B9C9E0\], .border-\[\#CBD5E1\], .border-\[\#94A9C8\], .border-slate-300):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  border-color: #adc698;
+}
+
+html.theme-strawberry-matcha :where(.border-blue-200, .border-blue-300, .border-sky-200, .border-\[\#BFDBFE\]):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  border-color: #aed09b;
+}
+
+html.theme-strawberry-matcha :where(.border-emerald-200, .border-emerald-300, .border-teal-200):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  border-color: #a3d4ad;
+}
+
+html.theme-strawberry-matcha :where(.border-orange-200, .border-orange-300, .border-red-200, .border-red-300, .border-rose-200, .border-rose-300):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  border-color: #efb2c2;
+}
+
+html.theme-strawberry-matcha :where(.border-amber-200, .border-amber-300):not(.ender-paper-sheet):not(.ender-paper-sheet *) {
+  border-color: #ecc984;
+}
+
+html.theme-strawberry-matcha :where(.divide-\[\#D8E2F0\], .divide-slate-200, .divide-slate-200\/60, .divide-slate-100):not(.ender-paper-sheet):not(.ender-paper-sheet *) > :not([hidden]) ~ :not([hidden]) {
+  border-color: #cde0be;
+}
+
+html.theme-strawberry-matcha select option,
+html.theme-strawberry-matcha select optgroup {
+  background-color: #fffdfb;
+  color: #1f301d;
+}
+html.theme-strawberry-matcha select optgroup {
+  color: #c7385b;
+  font-weight: 700;
+}
+
+/* Printed ENDER A4 Paper Protection — Always crisp paper-white with dark ink */
+.ender-paper-sheet {
+  background-color: #ffffff;
+  color: #0f172a;
+}
+
+/* Toast action button keeps high-contrast light pill inside dark toast bar */
+.toast-action-btn {
+  background-color: #ffffff;
+  color: #0f172a;
+}
+.toast-action-btn:hover {
+  background-color: #e2e8f0;
+}
+
+/* ============================================================================
+   MONITORING SECTION 9-GRID PARALLELOGRAM TILES & DISTINCT STATUS BADGE
+   - Progress Section: Skewed parallelogram ("jajar genjang") tiles with rich
+     opaque diagonal gradients and upright counter-skewed labels/icons.
+   - Status Column: Straight upright summary badge with solid left accent bar,
+     semantic dot, and clean neutral card surface so it never blends with the
+     9-section ribbon.
+   ============================================================================ */
+.mon-grid-strip {
+  background: transparent;
+  border: none;
+}
+
+.mon-tile {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  user-select: none;
+  line-height: 1.1;
+  border: 1px solid transparent;
+  transform: skewX(-12deg);
+  transition: transform 140ms ease, filter 140ms ease, opacity 140ms ease, box-shadow 140ms ease;
+}
+
+.mon-tile-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  transform: skewX(12deg);
+}
+
+.mon-tile-label {
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+/* Light Theme Parallelogram States — Rich opaque diagonal gradients */
+.mon-tile-closed {
+  background: linear-gradient(135deg, #10b981 0%, #047857 100%);
+  border-color: #059669;
+  color: #ffffff;
+  box-shadow: 0 2px 6px -2px rgba(4, 120, 87, 0.45);
+}
+.mon-tile-closed .mon-tile-icon {
+  color: #ffffff;
+}
+
+.mon-tile-pending {
+  background: linear-gradient(135deg, #fbbf24 0%, #d97706 100%);
+  border-color: #b45309;
+  color: #422006;
+  box-shadow: 0 2px 6px -2px rgba(217, 119, 6, 0.4);
+}
+.mon-tile-pending .mon-tile-icon {
+  color: #451a03;
+}
+
+.mon-tile-progress {
+  background: linear-gradient(135deg, #3b82f6 0%, #1d4ed8 100%);
+  border-color: #1d4ed8;
+  color: #ffffff;
+  box-shadow: 0 2px 6px -2px rgba(29, 78, 216, 0.45);
+}
+.mon-tile-progress .mon-tile-icon {
+  color: #ffffff;
+}
+
+.mon-tile-open {
+  background: linear-gradient(135deg, #fb923c 0%, #ea580c 100%);
+  border-color: #c2410c;
+  color: #ffffff;
+  box-shadow: 0 2px 6px -2px rgba(234, 88, 12, 0.42);
+}
+.mon-tile-open .mon-tile-icon {
+  color: #ffffff;
+}
+
+.mon-tile-na {
+  background: linear-gradient(135deg, #f1f5f9 0%, #e2e8f0 100%);
+  border-color: #cbd5e1;
+  color: #64748b;
+  box-shadow: none;
+}
+.mon-tile-na .mon-tile-icon {
+  color: #94a3b8;
+}
+
+/* Dark Theme Parallelogram States */
+html.dark .mon-tile-closed {
+  background: linear-gradient(135deg, #059669 0%, #065f46 100%);
+  border-color: rgba(52, 211, 153, 0.55);
+  color: #ecfdf5;
+  box-shadow: 0 2px 8px -2px rgba(16, 185, 129, 0.38);
+}
+html.dark .mon-tile-closed .mon-tile-icon {
+  color: #d1fae5;
+}
+
+html.dark .mon-tile-pending {
+  background: linear-gradient(135deg, #fbbf24 0%, #d97706 100%);
+  border-color: rgba(253, 224, 71, 0.6);
+  color: #422006;
+  box-shadow: 0 2px 8px -2px rgba(245, 158, 11, 0.35);
+}
+html.dark .mon-tile-pending .mon-tile-icon {
+  color: #451a03;
+}
+
+html.dark .mon-tile-progress {
+  background: linear-gradient(135deg, #2563eb 0%, #1e40af 100%);
+  border-color: rgba(96, 165, 250, 0.55);
+  color: #eff6ff;
+  box-shadow: 0 2px 8px -2px rgba(59, 130, 246, 0.42);
+}
+html.dark .mon-tile-progress .mon-tile-icon {
+  color: #dbeafe;
+}
+
+html.dark .mon-tile-open {
+  background: linear-gradient(135deg, #ea580c 0%, #c2410c 100%);
+  border-color: rgba(251, 146, 60, 0.55);
+  color: #fff7ed;
+  box-shadow: 0 2px 8px -2px rgba(249, 115, 22, 0.38);
+}
+html.dark .mon-tile-open .mon-tile-icon {
+  color: #ffedd5;
+}
+
+html.dark .mon-tile-na {
+  background: linear-gradient(135deg, #243247 0%, #172133 100%);
+  border-color: #334155;
+  color: #64748b;
+  box-shadow: none;
+}
+html.dark .mon-tile-na .mon-tile-icon {
+  color: #475569;
+}
+
+/* Strawberry Matcha Theme Parallelogram States */
+html.theme-strawberry-matcha .mon-tile-closed {
+  background: linear-gradient(135deg, #4f9e44 0%, #2e6b27 100%);
+  border-color: #2e6b27;
+  color: #ffffff;
+  box-shadow: 0 2px 6px -2px rgba(46, 107, 39, 0.42);
+}
+html.theme-strawberry-matcha .mon-tile-closed .mon-tile-icon {
+  color: #ffffff;
+}
+
+html.theme-strawberry-matcha .mon-tile-pending {
+  background: linear-gradient(135deg, #f6c94c 0%, #c98a10 100%);
+  border-color: #b47709;
+  color: #3f2604;
+  box-shadow: 0 2px 6px -2px rgba(201, 138, 16, 0.38);
+}
+html.theme-strawberry-matcha .mon-tile-pending .mon-tile-icon {
+  color: #3f2604;
+}
+
+html.theme-strawberry-matcha .mon-tile-progress {
+  background: linear-gradient(135deg, #3b82f6 0%, #1d4e89 100%);
+  border-color: #1d4e89;
+  color: #ffffff;
+  box-shadow: 0 2px 6px -2px rgba(29, 78, 137, 0.42);
+}
+html.theme-strawberry-matcha .mon-tile-progress .mon-tile-icon {
+  color: #ffffff;
+}
+
+html.theme-strawberry-matcha .mon-tile-open {
+  background: linear-gradient(135deg, #f07b62 0%, #c94635 100%);
+  border-color: #b83a2b;
+  color: #ffffff;
+  box-shadow: 0 2px 6px -2px rgba(201, 70, 53, 0.4);
+}
+html.theme-strawberry-matcha .mon-tile-open .mon-tile-icon {
+  color: #ffffff;
+}
+
+html.theme-strawberry-matcha .mon-tile-na {
+  background: linear-gradient(135deg, #f3f7ee 0%, #e4ecdc 100%);
+  border-color: #c5d6b8;
+  color: #6d7d66;
+  box-shadow: none;
+}
+html.theme-strawberry-matcha .mon-tile-na .mon-tile-icon {
+  color: #8fa087;
+}
+
+/* ============================================================================
+   DISTINCT UPRIGHT STATUS COLUMN BADGE
+   Deliberately upright, clean neutral card with a bold left accent stripe &
+   status dot so it clearly stands apart from the 9 skewed parallelogram tiles.
+   ============================================================================ */
+.mon-status-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background-color: #ffffff;
+  border: 1px solid #d8e2f0;
+  border-left-width: 4px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  white-space: nowrap;
+  user-select: none;
+  box-shadow: 0 1px 2px rgba(11, 22, 44, 0.05);
+}
+
+.mon-status-text {
+  line-height: 1;
+}
+
+/* Light Theme Status Column Badges */
+.mon-status-closed {
+  border-left-color: #059669;
+  color: #065f46;
+}
+.mon-status-closed .mon-status-dot {
+  background-color: #10b981;
+}
+
+.mon-status-progress {
+  border-left-color: #1d6bff;
+  color: #1e40af;
+}
+.mon-status-progress .mon-status-dot {
+  background-color: #1d6bff;
+}
+
+.mon-status-open {
+  border-left-color: #ea580c;
+  color: #9a3412;
+}
+.mon-status-open .mon-status-dot {
+  background-color: #f97316;
+}
+
+.mon-status-pending {
+  border-left-color: #d97706;
+  color: #92400e;
+}
+.mon-status-pending .mon-status-dot {
+  background-color: #f59e0b;
+}
+
+.mon-status-na {
+  border-left-color: #94a3b8;
+  color: #475569;
+}
+.mon-status-na .mon-status-dot {
+  background-color: #94a3b8;
+}
+
+/* Dark Theme Status Column Badges */
+html.dark .mon-status-badge {
+  background-color: #0f172a;
+  border-color: #253654;
+  box-shadow: none;
+}
+
+html.dark .mon-status-closed {
+  border-left-color: #10b981;
+  color: #6ee7b7;
+}
+html.dark .mon-status-closed .mon-status-dot {
+  background-color: #34d399;
+}
+
+html.dark .mon-status-progress {
+  border-left-color: #3b82f6;
+  color: #93c5fd;
+}
+html.dark .mon-status-progress .mon-status-dot {
+  background-color: #60a5fa;
+}
+
+html.dark .mon-status-open {
+  border-left-color: #f97316;
+  color: #fdba74;
+}
+html.dark .mon-status-open .mon-status-dot {
+  background-color: #fb923c;
+}
+
+html.dark .mon-status-pending {
+  border-left-color: #f59e0b;
+  color: #fcd34d;
+}
+html.dark .mon-status-pending .mon-status-dot {
+  background-color: #fbbf24;
+}
+
+html.dark .mon-status-na {
+  border-left-color: #64748b;
+  color: #94a3b8;
+}
+html.dark .mon-status-na .mon-status-dot {
+  background-color: #64748b;
+}
+
+/* Strawberry Matcha Theme Status Column Badges */
+html.theme-strawberry-matcha .mon-status-badge {
+  background-color: #fffdfb;
+  border-color: #cde0be;
+  box-shadow: 0 1px 2px rgba(46, 107, 39, 0.06);
+}
+
+html.theme-strawberry-matcha .mon-status-closed {
+  border-left-color: #2e7d32;
+  color: #214d1d;
+}
+html.theme-strawberry-matcha .mon-status-closed .mon-status-dot {
+  background-color: #4f9e44;
+}
+
+html.theme-strawberry-matcha .mon-status-progress {
+  border-left-color: #1d4e89;
+  color: #1d4e89;
+}
+html.theme-strawberry-matcha .mon-status-progress .mon-status-dot {
+  background-color: #3b82f6;
+}
+
+html.theme-strawberry-matcha .mon-status-open {
+  border-left-color: #c94635;
+  color: #9a2f22;
+}
+html.theme-strawberry-matcha .mon-status-open .mon-status-dot {
+  background-color: #e25a46;
+}
+
+html.theme-strawberry-matcha .mon-status-pending {
+  border-left-color: #c98a10;
+  color: #7c4d08;
+}
+html.theme-strawberry-matcha .mon-status-pending .mon-status-dot {
+  background-color: #e5a922;
+}
+
+html.theme-strawberry-matcha .mon-status-na {
+  border-left-color: #8fa087;
+  color: #5b6a55;
+}
+html.theme-strawberry-matcha .mon-status-na .mon-status-dot {
+  background-color: #8fa087;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-modal-enter,
+  .animate-toast-enter,
+  .animate-dock-peek,
+  .section-blade-slot,
+  .section-blade-trigger,
+  .section-blade-bg,
+  .section-blade-bg::before,
+  .section-blade-bg::after {
+    animation: none;
+    transition: none;
+  }
+
+  .section-blade-slot {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+
+  .section-blade-trigger:hover,
+  .section-blade-trigger:focus-visible {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+/* ============================================================================
+   LOGIN BLUEPRINT STAGE — White + Soft Blue Gradient Square Grid + Blueprint Roll
+   ============================================================================ */
+.login-blueprint-canvas {
+  background-color: #ffffff;
+  background-image:
+    linear-gradient(to right, rgba(29, 107, 255, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(29, 107, 255, 0.045) 1px, transparent 1px),
+    linear-gradient(to right, rgba(29, 107, 255, 0.095) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(29, 107, 255, 0.095) 1px, transparent 1px),
+    linear-gradient(125deg, #ffffff 0%, #f5f9ff 46%, #e7f1ff 100%);
+  background-size:
+    28px 28px,
+    28px 28px,
+    140px 140px,
+    140px 140px,
+    100% 100%;
+  background-position: -1px -1px, -1px -1px, -1px -1px, -1px -1px, 0 0;
+}
+
+html.dark .login-blueprint-canvas {
+  background-color: #091224;
+  background-image:
+    linear-gradient(to right, rgba(96, 165, 250, 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(96, 165, 250, 0.05) 1px, transparent 1px),
+    linear-gradient(to right, rgba(96, 165, 250, 0.11) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(96, 165, 250, 0.11) 1px, transparent 1px),
+    linear-gradient(125deg, #091224 0%, #0d1a33 50%, #102447 100%);
+}
+
+html.theme-strawberry-matcha .login-blueprint-canvas {
+  background-color: #fffdfb;
+  background-image:
+    linear-gradient(to right, rgba(37, 99, 235, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(37, 99, 235, 0.04) 1px, transparent 1px),
+    linear-gradient(to right, rgba(37, 99, 235, 0.09) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(37, 99, 235, 0.09) 1px, transparent 1px),
+    linear-gradient(125deg, #fffdfb 0%, #f3f8fb 48%, #e5eff9 100%);
+}
+
+.blueprint-paper-sheet {
+  background-color: #0d3a88;
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.08) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.08) 1px, transparent 1px),
+    linear-gradient(to right, rgba(186, 230, 253, 0.18) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(186, 230, 253, 0.18) 1px, transparent 1px),
+    linear-gradient(90deg, #0f3f94 0%, #144eb3 68%, #0a2e6d 95%, #071e4c 100%);
+  background-size:
+    24px 24px,
+    24px 24px,
+    120px 120px,
+    120px 120px,
+    100% 100%;
+  box-shadow:
+    -18px 20px 44px -10px rgba(7, 20, 48, 0.42),
+    -4px 0 14px rgba(11, 22, 44, 0.24);
+}
+
+.blueprint-roll-body {
+  background:
+    repeating-linear-gradient(
+      to bottom,
+      rgba(255, 255, 255, 0.09) 0px,
+      rgba(255, 255, 255, 0.09) 1px,
+      transparent 1px,
+      transparent 24px
+    ),
+    linear-gradient(
+      90deg,
+      #0b2c6b 0%,
+      #1a59d1 18%,
+      #60a5fa 36%,
+      #2563eb 56%,
+      #0f3887 82%,
+      #071d49 100%
+    );
+  box-shadow:
+    -14px 12px 32px -4px rgba(7, 20, 48, 0.45),
+    inset 2px 0 4px rgba(255, 255, 255, 0.35),
+    inset -6px 0 14px rgba(5, 16, 40, 0.55);
+}
+
+.blueprint-leading-flap {
+  background: linear-gradient(
+    90deg,
+    #1e5cd4 0%,
+    #3b82f6 38%,
+    #1545a3 100%
+  );
+  box-shadow:
+    -8px 0 18px rgba(7, 20, 48, 0.28),
+    inset -2px 0 6px rgba(255, 255, 255, 0.28);
+}
+
+.blueprint-pin-input {
+  background-color: #ffffff;
+  color: #0b162c;
+  border: 1.5px solid rgba(186, 230, 253, 0.75);
+}
+
+.blueprint-pin-input::placeholder {
+  color: #94a3b8;
+}
+
+.blueprint-pin-input:focus {
+  border-color: #38bdf8;
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.28);
+}
+
+@keyframes blueprintPullCard {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  45% {
+    transform: translate3d(-14px, 0, 0);
+  }
+  65% {
+    transform: translate3d(-11px, 0, 0);
+  }
+}
+
+@keyframes blueprintChevronWave {
+  0% {
+    opacity: 0.16;
+    transform: translate3d(5px, 0, 0) scale(0.86);
+  }
+  45% {
+    opacity: 1;
+    transform: translate3d(-2px, 0, 0) scale(1);
+  }
+  100% {
+    opacity: 0.18;
+    transform: translate3d(-8px, 0, 0) scale(0.92);
+  }
+}
+
+@keyframes blueprintTeaseOpen {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  38% {
+    transform: translate3d(-15px, 0, 0);
+  }
+  56% {
+    transform: translate3d(-9px, 0, 0);
+  }
+  72% {
+    transform: translate3d(-16px, 0, 0);
+  }
+}
+
+@keyframes blueprintCylinderBreathe {
+  0%,
+  100% {
+    transform: scaleX(1) translate3d(0, 0, 0);
+  }
+  38% {
+    transform: scaleX(0.96) translate3d(-3px, 0, 0);
+  }
+  56% {
+    transform: scaleX(0.98) translate3d(-1px, 0, 0);
+  }
+  72% {
+    transform: scaleX(0.955) translate3d(-3px, 0, 0);
+  }
+}
+
+.animate-blueprint-pull-card {
+  animation: blueprintPullCard 2.2s cubic-bezier(0.37, 0, 0.23, 1) infinite;
+}
+
+.animate-blueprint-chevron-1 {
+  animation: blueprintChevronWave 1.5s ease-in-out infinite;
+  animation-delay: 0.36s;
+}
+
+.animate-blueprint-chevron-2 {
+  animation: blueprintChevronWave 1.5s ease-in-out infinite;
+  animation-delay: 0.18s;
+}
+
+.animate-blueprint-chevron-3 {
+  animation: blueprintChevronWave 1.5s ease-in-out infinite;
+  animation-delay: 0s;
+}
+
+.animate-blueprint-tease {
+  animation: blueprintTeaseOpen 2.4s cubic-bezier(0.37, 0, 0.23, 1) infinite;
+}
+
+.animate-blueprint-cylinder {
+  animation: blueprintCylinderBreathe 2.4s cubic-bezier(0.37, 0, 0.23, 1) infinite;
+  transform-origin: right center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-blueprint-pull-card,
+  .animate-blueprint-chevron-1,
+  .animate-blueprint-chevron-2,
+  .animate-blueprint-chevron-3,
+  .animate-blueprint-tease,
+  .animate-blueprint-cylinder {
+    animation: none;
+  }
+}
+
+

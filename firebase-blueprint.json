@@ -1,0 +1,227 @@
+{
+  "entities": {
+    "credential": {
+      "title": "BEI Access Credential",
+      "description": "Maps a 6-digit PIN license to a workspace, role, slot key, display/PIC name, active flag, and optional ENG Production section.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "description": "6-digit numeric access code" },
+        "workspaceId": { "type": "string" },
+        "role": {
+          "type": "string",
+          "enum": ["manager", "admin", "npd", "eng_production", "eng_breakdown", "eng_marketing"]
+        },
+        "sectionId": {
+          "type": "string",
+          "enum": ["", "Joint Drawing", "Housing Drawing", "Layout Jig", "J/S Acc", "Drawing Visual", "J/S Finishing"]
+        },
+        "slotKey": {
+          "type": "string",
+          "enum": [
+            "",
+            "manager",
+            "admin",
+            "npd",
+            "eng_breakdown",
+            "eng_marketing",
+            "prod_joint_drawing",
+            "prod_housing_drawing",
+            "prod_layout_jig",
+            "prod_js_acc",
+            "prod_drawing_visual",
+            "prod_js_finishing"
+          ]
+        },
+        "displayName": { "type": "string", "description": "Admin-managed PIC/holder display name auto-filled upon login" },
+        "workspaceName": { "type": "string" },
+        "active": { "type": "boolean", "description": "Whether the credential PIN is currently active" },
+        "licenseId": { "type": "string", "description": "ID of the linked license record in /bei_workspaces/{workspaceId}/licenses" },
+        "updatedByCode": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "workspaceId", "role", "sectionId", "slotKey", "displayName", "workspaceName", "createdAt", "updatedAt"]
+    },
+    "license": {
+      "title": "BEI Workspace License",
+      "description": "Dynamic ENDOC-style user license record with auto-generated 6-digit PIN, role, optional ENG Prod section, PIC display name, and active status.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "workspaceId": { "type": "string" },
+        "code": { "type": "string" },
+        "displayName": { "type": "string" },
+        "role": {
+          "type": "string",
+          "enum": ["manager", "admin", "npd", "eng_production", "eng_breakdown", "eng_marketing"]
+        },
+        "sectionId": {
+          "type": "string",
+          "enum": ["", "Joint Drawing", "Housing Drawing", "Layout Jig", "J/S Acc", "Drawing Visual", "J/S Finishing"]
+        },
+        "slotKey": { "type": "string" },
+        "active": { "type": "boolean" },
+        "isCore": { "type": "boolean" },
+        "actorCode": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "workspaceId", "code", "displayName", "role", "sectionId", "slotKey", "active", "isCore", "actorCode", "createdAt", "updatedAt"]
+    },
+    "workspace": {
+      "title": "BEI Workspace",
+      "description": "Workspace configuration storing role/section 6-digit license codes and Admin-managed PIC/holder display names.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "managerCode": { "type": "string" },
+        "adminCode": { "type": "string" },
+        "npdCode": { "type": "string" },
+        "engBreakdownCode": { "type": "string" },
+        "engMarketingCode": { "type": "string" },
+        "prodJointDrawingCode": { "type": "string" },
+        "prodHousingDrawingCode": { "type": "string" },
+        "prodLayoutJigCode": { "type": "string" },
+        "prodJsAccCode": { "type": "string" },
+        "prodDrawingVisualCode": { "type": "string" },
+        "prodJsFinishingCode": { "type": "string" },
+        "accountNames": {
+          "type": "object",
+          "description": "Map of 11 license slot keys to Admin-managed PIC/holder display names."
+        },
+        "updatedByCode": { "type": "string" },
+        "nextNo": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "name",
+        "managerCode",
+        "adminCode",
+        "npdCode",
+        "engBreakdownCode",
+        "engMarketingCode",
+        "prodJointDrawingCode",
+        "prodHousingDrawingCode",
+        "prodLayoutJigCode",
+        "prodJsAccCode",
+        "prodDrawingVisualCode",
+        "prodJsFinishingCode",
+        "accountNames",
+        "nextNo",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "project": {
+      "title": "BEI Drawing Project",
+      "description": "Single drawing project item flowing from NPD -> ENG Production (6 sections, RFP only) -> ENG Breakdown -> ENG Marketing.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "workspaceId": { "type": "string" },
+        "no": { "type": "number" },
+        "plant": { "type": "string", "enum": ["HE-EXP", "HE-DOM"] },
+        "oldAssy": { "type": "string" },
+        "newAssy": { "type": "string" },
+        "model": { "type": "string" },
+        "customer": { "type": "string" },
+        "cct": { "type": "number" },
+        "pic": { "type": "string" },
+        "volume": { "type": "string" },
+        "requestType": { "type": "string", "enum": ["RFP", "RFQ"] },
+        "changeType": { "type": "string", "enum": ["New", "Modif", "-"] },
+        "rfqNo": { "type": "string" },
+        "dwgReceived": { "type": "string" },
+        "orderDate": { "type": "string" },
+        "etdBei": { "type": "string" },
+        "etaBee": { "type": "string" },
+        "totalPo": { "type": "number" },
+        "status": { "type": "string", "enum": ["open", "in_progress", "close_breakdown", "close"] },
+        "engProdSections": {
+          "type": "object",
+          "description": "Per-section status, remarks, photo IDs, and close timestamp for the 6 ENG Production sections."
+        },
+        "bdStartPlan": { "type": "string" },
+        "bdStartAct": { "type": "string" },
+        "bdFinishPlan": { "type": "string" },
+        "bdFinishAct": { "type": "string" },
+        "engComment": { "type": "string" },
+        "beeComment": { "type": "string" },
+        "breakdownClosedBy": { "type": "string" },
+        "breakdownClosedAtMs": { "type": ["number", "null"] },
+        "sentToMktDate": { "type": "string" },
+        "sentToMktAtMs": { "type": ["number", "null"] },
+        "mktClosedBy": { "type": "string" },
+        "mktComment": { "type": "string" },
+        "actorCode": { "type": "string" },
+        "createdByUid": { "type": "string" },
+        "reportedAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "isDeleted": { "type": "boolean" },
+        "deletedAtMs": { "type": ["number", "null"] }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "no",
+        "plant",
+        "newAssy",
+        "customer",
+        "requestType",
+        "status",
+        "engProdSections",
+        "actorCode",
+        "createdByUid",
+        "reportedAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "projectPhoto": {
+      "title": "Project Section Photo",
+      "description": "Compressed image attachment (Ctrl+V paste or upload) for an ENG Production section close/remark.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "workspaceId": { "type": "string" },
+        "projectId": { "type": "string" },
+        "sectionId": {
+          "type": "string",
+          "enum": ["Joint Drawing", "Housing Drawing", "Layout Jig", "J/S Acc", "Drawing Visual", "J/S Finishing"]
+        },
+        "dataUrl": { "type": "string" },
+        "caption": { "type": "string" },
+        "actorCode": { "type": "string" },
+        "uploadedByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "workspaceId", "projectId", "sectionId", "dataUrl", "actorCode", "uploadedByUid", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/bei_credentials/{code}": {
+      "schema": "credential",
+      "description": "6-digit PIN lookup for Manager, Admin, NPD, ENG Breakdown, ENG Marketing, and 6 ENG Production sections."
+    },
+    "/bei_workspaces/{workspaceId}": {
+      "schema": "workspace",
+      "description": "EPROD Progress Drawing workspace configuration, license PINs, and Admin-managed display names."
+    },
+    "/bei_workspaces/{workspaceId}/licenses/{licenseId}": {
+      "schema": "license",
+      "description": "Dynamic ENDOC-style user licenses with auto-generated 6-digit PINs, roles, sections, PIC display names, and active status."
+    },
+    "/bei_workspaces/{workspaceId}/projects/{projectId}": {
+      "schema": "project",
+      "description": "Queued drawing projects across all 4 workflow stages."
+    },
+    "/bei_workspaces/{workspaceId}/projectPhotos/{photoId}": {
+      "schema": "projectPhoto",
+      "description": "Compressed section attachment photos (<=260KB dataUrl)."
+    }
+  }
+}

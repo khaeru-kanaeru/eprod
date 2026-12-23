@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>EPROD - Engineering Progress Drawing</title>
+    <meta name="description" content="EPROD - Engineering Progress Drawing — Sistem Alur Kerja 4 Divisi (NPD, ENG Production 6 Section, ENG Breakdown, ENG Marketing) & Dashboard Analitik 2026" />
+    <meta property="og:title" content="EPROD - Engineering Progress Drawing" />
+    <meta property="og:description" content="EPROD - Engineering Progress Drawing — Sistem Alur Kerja Drawing 4 Divisi & Dashboard Analitik Kapasitas 2026" />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" type="image/svg+xml" href="./assets/eprod-favicon.svg" />
+    <link rel="apple-touch-icon" href="./assets/eprod-favicon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Public+Sans:wght@500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <script>
+      (function () {
+        try {
+          var t = window.localStorage.getItem('endoc_theme_v1');
+          if (t === 'dark') {
+            document.documentElement.dataset.theme = 'dark';
+            document.documentElement.classList.add('dark');
+            document.documentElement.style.colorScheme = 'dark';
+          } else if (t === 'strawberry-matcha') {
+            document.documentElement.dataset.theme = 'strawberry-matcha';
+            document.documentElement.classList.add('theme-strawberry-matcha');
+            document.documentElement.style.colorScheme = 'light';
+          }
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+

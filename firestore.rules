@@ -1,0 +1,716 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // SHARED GLOBAL PRIMITIVES
+    // =========================================================================
+    function isValidPin(code) {
+      return code is string && code.size() == 6 && code.matches('^[0-9]{6}$');
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidWorkspaceId(id) {
+      return id is string && id.size() >= 6 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function getWorkspaceData(workspaceId) {
+      return get(/databases/$(database)/documents/bei_workspaces/$(workspaceId)).data;
+    }
+
+    function credExists(pin) {
+      return isValidPin(pin) &&
+        exists(/databases/$(database)/documents/bei_credentials/$(pin));
+    }
+
+    function getCredData(pin) {
+      return get(/databases/$(database)/documents/bei_credentials/$(pin)).data;
+    }
+
+    function isActiveCredInWorkspace(cred, workspaceId) {
+      return cred.workspaceId == workspaceId &&
+        (!('active' in cred) || cred.active == true);
+    }
+
+    function isActiveAdminCred(pin, workspaceId) {
+      return credExists(pin) &&
+        isActiveCredInWorkspace(getCredData(pin), workspaceId) &&
+        getCredData(pin).role == 'admin';
+    }
+
+    function isOptString(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isValidHolderName(val) {
+      return val is string && val.size() >= 1 && val.size() <= 80;
+    }
+
+    function isValidRole(role) {
+      return role in ['manager', 'admin', 'npd', 'eng_production', 'eng_breakdown', 'eng_marketing'];
+    }
+
+    function isValidSectionId(secId) {
+      return secId in [
+        '', 'Joint Drawing', 'Housing Drawing', 'Layout Jig',
+        'J/S Acc', 'Drawing Visual', 'J/S Finishing'
+      ];
+    }
+
+    function roleMatchesSection(role, sectionId) {
+      return (role == 'eng_production' && sectionId != '') ||
+        (role != 'eng_production' && sectionId == '');
+    }
+
+    function isValidAccountNames(names) {
+      return names is map &&
+        names.keys().hasAll([
+          'manager', 'admin', 'npd', 'eng_breakdown', 'eng_marketing',
+          'prod_joint_drawing', 'prod_housing_drawing', 'prod_layout_jig',
+          'prod_js_acc', 'prod_drawing_visual', 'prod_js_finishing'
+        ]) &&
+        names.keys().hasOnly([
+          'manager', 'admin', 'npd', 'eng_breakdown', 'eng_marketing',
+          'prod_joint_drawing', 'prod_housing_drawing', 'prod_layout_jig',
+          'prod_js_acc', 'prod_drawing_visual', 'prod_js_finishing'
+        ]) &&
+        isValidHolderName(names.manager) &&
+        isValidHolderName(names.admin) &&
+        isValidHolderName(names.npd) &&
+        isValidHolderName(names.eng_breakdown) &&
+        isValidHolderName(names.eng_marketing) &&
+        isValidHolderName(names.prod_joint_drawing) &&
+        isValidHolderName(names.prod_housing_drawing) &&
+        isValidHolderName(names.prod_layout_jig) &&
+        isValidHolderName(names.prod_js_acc) &&
+        isValidHolderName(names.prod_drawing_visual) &&
+        isValidHolderName(names.prod_js_finishing);
+    }
+
+    function isCodeAssignedInWorkspace(ws, pin) {
+      return pin == ws.managerCode ||
+        pin == ws.adminCode ||
+        pin == ws.npdCode ||
+        pin == ws.engBreakdownCode ||
+        pin == ws.engMarketingCode ||
+        pin == ws.prodJointDrawingCode ||
+        pin == ws.prodHousingDrawingCode ||
+        pin == ws.prodLayoutJigCode ||
+        pin == ws.prodJsAccCode ||
+        pin == ws.prodDrawingVisualCode ||
+        pin == ws.prodJsFinishingCode;
+    }
+
+    function areAllPinsDistinct(data) {
+      return [
+        data.managerCode,
+        data.adminCode,
+        data.npdCode,
+        data.engBreakdownCode,
+        data.engMarketingCode,
+        data.prodJointDrawingCode,
+        data.prodHousingDrawingCode,
+        data.prodLayoutJigCode,
+        data.prodJsAccCode,
+        data.prodDrawingVisualCode,
+        data.prodJsFinishingCode
+      ].toSet().size() == 11;
+    }
+
+    function sectionDbKeyFromSection(secId) {
+      return secId == 'Joint Drawing' ? 'joint_drawing'
+        : secId == 'Housing Drawing' ? 'housing_drawing'
+        : secId == 'Layout Jig' ? 'layout_jig'
+        : secId == 'J/S Acc' ? 'js_acc'
+        : secId == 'Drawing Visual' ? 'drawing_visual'
+        : secId == 'J/S Finishing' ? 'js_finishing'
+        : '';
+    }
+
+    function allSixSectionsClosed(sections) {
+      return sections is map &&
+        sections.joint_drawing.status == 'close' &&
+        sections.housing_drawing.status == 'close' &&
+        sections.layout_jig.status == 'close' &&
+        sections.js_acc.status == 'close' &&
+        sections.drawing_visual.status == 'close' &&
+        sections.js_finishing.status == 'close';
+    }
+
+    function isValidSectionEntry(entry) {
+      return entry is map &&
+        entry.status in ['open', 'close'] &&
+        entry.remarks is string &&
+        entry.remarks.size() <= 1500 &&
+        entry.photoIds is list &&
+        entry.photoIds.size() <= 5;
+    }
+
+    function isValidSectionsMap(sections) {
+      return sections is map &&
+        sections.keys().size() == 6 &&
+        isValidSectionEntry(sections.joint_drawing) &&
+        isValidSectionEntry(sections.housing_drawing) &&
+        isValidSectionEntry(sections.layout_jig) &&
+        isValidSectionEntry(sections.js_acc) &&
+        isValidSectionEntry(sections.drawing_visual) &&
+        isValidSectionEntry(sections.js_finishing);
+    }
+
+    // =========================================================================
+    // COLLECTION: /bei_credentials/{code} (Isolated from ENDOC)
+    // =========================================================================
+    match /bei_credentials/{code} {
+      function slotKeyMatchesRole(data) {
+        return (data.slotKey == 'manager' && data.role == 'manager' && data.sectionId == '') ||
+          (data.slotKey == 'admin' && data.role == 'admin' && data.sectionId == '') ||
+          (data.slotKey == 'npd' && data.role == 'npd' && data.sectionId == '') ||
+          (data.slotKey == 'eng_breakdown' && data.role == 'eng_breakdown' && data.sectionId == '') ||
+          (data.slotKey == 'eng_marketing' && data.role == 'eng_marketing' && data.sectionId == '') ||
+          (data.slotKey == 'prod_joint_drawing' && data.role == 'eng_production' && data.sectionId == 'Joint Drawing') ||
+          (data.slotKey == 'prod_housing_drawing' && data.role == 'eng_production' && data.sectionId == 'Housing Drawing') ||
+          (data.slotKey == 'prod_layout_jig' && data.role == 'eng_production' && data.sectionId == 'Layout Jig') ||
+          (data.slotKey == 'prod_js_acc' && data.role == 'eng_production' && data.sectionId == 'J/S Acc') ||
+          (data.slotKey == 'prod_drawing_visual' && data.role == 'eng_production' && data.sectionId == 'Drawing Visual') ||
+          (data.slotKey == 'prod_js_finishing' && data.role == 'eng_production' && data.sectionId == 'J/S Finishing');
+      }
+
+      function isValidCredential(data) {
+        let keys = data.keys();
+        return keys.hasAll([
+            'code', 'workspaceId', 'role', 'sectionId', 'slotKey',
+            'displayName', 'workspaceName', 'updatedByCode', 'createdAt', 'updatedAt'
+          ]) &&
+          keys.hasOnly([
+            'code', 'workspaceId', 'role', 'sectionId', 'slotKey',
+            'displayName', 'workspaceName', 'updatedByCode', 'createdAt', 'updatedAt',
+            'active', 'licenseId'
+          ]) &&
+          data.code == code && isValidPin(data.code) &&
+          isValidWorkspaceId(data.workspaceId) &&
+          isValidRole(data.role) &&
+          isValidSectionId(data.sectionId) &&
+          roleMatchesSection(data.role, data.sectionId) &&
+          data.slotKey is string && (data.slotKey == '' || slotKeyMatchesRole(data)) &&
+          isValidHolderName(data.displayName) &&
+          data.workspaceName is string && data.workspaceName.size() >= 1 && data.workspaceName.size() <= 80 &&
+          isValidPin(data.updatedByCode) &&
+          (!('active' in data) || data.active is bool) &&
+          (!('licenseId' in data) || isValidId(data.licenseId)) &&
+          data.createdAt is timestamp &&
+          data.updatedAt is timestamp;
+      }
+
+      function matchesWorkspaceSlot(ws, data) {
+        return (
+          (data.slotKey == 'manager' && ws.managerCode == code) ||
+          (data.slotKey == 'admin' && ws.adminCode == code) ||
+          (data.slotKey == 'npd' && ws.npdCode == code) ||
+          (data.slotKey == 'eng_breakdown' && ws.engBreakdownCode == code) ||
+          (data.slotKey == 'eng_marketing' && ws.engMarketingCode == code) ||
+          (data.slotKey == 'prod_joint_drawing' && ws.prodJointDrawingCode == code) ||
+          (data.slotKey == 'prod_housing_drawing' && ws.prodHousingDrawingCode == code) ||
+          (data.slotKey == 'prod_layout_jig' && ws.prodLayoutJigCode == code) ||
+          (data.slotKey == 'prod_js_acc' && ws.prodJsAccCode == code) ||
+          (data.slotKey == 'prod_drawing_visual' && ws.prodDrawingVisualCode == code) ||
+          (data.slotKey == 'prod_js_finishing' && ws.prodJsFinishingCode == code)
+        ) &&
+        data.displayName == ws.accountNames[data.slotKey];
+      }
+
+      function matchesWorkspaceAfter(data) {
+        let wsAfter = getAfter(/databases/$(database)/documents/bei_workspaces/$(data.workspaceId)).data;
+        return wsAfter != null &&
+          (wsAfter.createdAt == request.time || wsAfter.updatedAt == request.time) &&
+          matchesWorkspaceSlot(wsAfter, data);
+      }
+
+      function matchesLicenseAfter(data) {
+        let licAfter = getAfter(/databases/$(database)/documents/bei_workspaces/$(data.workspaceId)/licenses/$(data.licenseId)).data;
+        return 'licenseId' in data &&
+          isActiveAdminCred(data.updatedByCode, data.workspaceId) &&
+          licAfter != null &&
+          licAfter.updatedAt == request.time &&
+          licAfter.code == code &&
+          licAfter.role == data.role &&
+          licAfter.sectionId == data.sectionId &&
+          licAfter.displayName == data.displayName &&
+          (!('active' in data) || data.active == licAfter.active);
+      }
+
+      function canDeleteCredentialAfter(prevData) {
+        let wsAfter = getAfter(/databases/$(database)/documents/bei_workspaces/$(prevData.workspaceId)).data;
+        return wsAfter != null &&
+          wsAfter.updatedAt == request.time &&
+          !isCodeAssignedInWorkspace(wsAfter, code);
+      }
+
+      function canDeleteLicenseCredentialAfter(prevData) {
+        let wsId = prevData.workspaceId;
+        let licId = prevData.licenseId;
+        let licStillExists = existsAfter(/databases/$(database)/documents/bei_workspaces/$(wsId)/licenses/$(licId));
+        return 'licenseId' in prevData && (
+          (
+            (!('active' in prevData) || prevData.active == false) &&
+            !licStillExists
+          ) ||
+          (
+            licStillExists &&
+            getAfter(/databases/$(database)/documents/bei_workspaces/$(wsId)/licenses/$(licId)).data.code != code &&
+            getAfter(/databases/$(database)/documents/bei_workspaces/$(wsId)/licenses/$(licId)).data.updatedAt == request.time
+          )
+        );
+      }
+
+      allow get: if isValidPin(code);
+      allow list: if false;
+      allow create: if isValidPin(code) &&
+        isValidCredential(request.resource.data) &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.updatedAt == request.time &&
+        (matchesWorkspaceAfter(request.resource.data) || matchesLicenseAfter(request.resource.data));
+      allow update: if isValidPin(code) &&
+        isValidCredential(request.resource.data) &&
+        request.resource.data.code == resource.data.code &&
+        request.resource.data.workspaceId == resource.data.workspaceId &&
+        request.resource.data.updatedAt == request.time &&
+        (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt) &&
+        (
+          (
+            matchesWorkspaceAfter(request.resource.data) &&
+            (
+              (
+                request.resource.data.role == resource.data.role &&
+                request.resource.data.sectionId == resource.data.sectionId &&
+                (!('slotKey' in resource.data) || request.resource.data.slotKey == resource.data.slotKey)
+              ) ||
+              (
+                code == '111111' &&
+                resource.data.role == 'npd' &&
+                !('slotKey' in resource.data) &&
+                request.resource.data.role == 'manager' &&
+                request.resource.data.slotKey == 'manager'
+              )
+            )
+          ) ||
+          matchesLicenseAfter(request.resource.data)
+        );
+      allow delete: if isValidPin(code) &&
+        (canDeleteCredentialAfter(resource.data) || canDeleteLicenseCredentialAfter(resource.data));
+    }
+
+    // =========================================================================
+    // COLLECTION: /bei_workspaces/{workspaceId} (Isolated from ENDOC)
+    // =========================================================================
+    match /bei_workspaces/{workspaceId} {
+      function isValidWorkspace(data) {
+        let keys = data.keys();
+        return keys.hasAll([
+            'id', 'name', 'managerCode', 'adminCode', 'npdCode',
+            'engBreakdownCode', 'engMarketingCode',
+            'prodJointDrawingCode', 'prodHousingDrawingCode', 'prodLayoutJigCode',
+            'prodJsAccCode', 'prodDrawingVisualCode', 'prodJsFinishingCode',
+            'accountNames', 'updatedByCode', 'nextNo', 'createdAt', 'updatedAt'
+          ]) &&
+          keys.hasOnly([
+            'id', 'name', 'managerCode', 'adminCode', 'npdCode',
+            'engBreakdownCode', 'engMarketingCode',
+            'prodJointDrawingCode', 'prodHousingDrawingCode', 'prodLayoutJigCode',
+            'prodJsAccCode', 'prodDrawingVisualCode', 'prodJsFinishingCode',
+            'accountNames', 'updatedByCode', 'nextNo', 'createdAt', 'updatedAt'
+          ]) &&
+          data.id == workspaceId && isValidWorkspaceId(data.id) &&
+          data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+          isValidPin(data.managerCode) &&
+          isValidPin(data.adminCode) &&
+          isValidPin(data.npdCode) &&
+          isValidPin(data.engBreakdownCode) &&
+          isValidPin(data.engMarketingCode) &&
+          isValidPin(data.prodJointDrawingCode) &&
+          isValidPin(data.prodHousingDrawingCode) &&
+          isValidPin(data.prodLayoutJigCode) &&
+          isValidPin(data.prodJsAccCode) &&
+          isValidPin(data.prodDrawingVisualCode) &&
+          isValidPin(data.prodJsFinishingCode) &&
+          areAllPinsDistinct(data) &&
+          isValidAccountNames(data.accountNames) &&
+          isValidPin(data.updatedByCode) &&
+          data.nextNo is number && data.nextNo >= 1 && data.nextNo <= 1000000 &&
+          data.createdAt is timestamp &&
+          data.updatedAt is timestamp;
+      }
+
+      allow get: if isValidWorkspaceId(workspaceId);
+      allow list: if false;
+      allow create: if isValidWorkspaceId(workspaceId) &&
+        isValidWorkspace(request.resource.data) &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.updatedAt == request.time;
+      allow update: if isValidWorkspaceId(workspaceId) && (
+        // Action 1: Reserve next project number
+        (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nextNo']) &&
+          request.resource.data.nextNo is number &&
+          request.resource.data.nextNo >= resource.data.nextNo &&
+          request.resource.data.nextNo <= resource.data.nextNo + 50
+        ) ||
+        // Action 1b: Admin syncs project counter after verified queue replacement
+        (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nextNo', 'updatedByCode', 'updatedAt']) &&
+          isActiveAdminCred(request.resource.data.updatedByCode, workspaceId) &&
+          request.resource.data.nextNo is number &&
+          request.resource.data.nextNo >= 1 &&
+          request.resource.data.nextNo <= 1000000 &&
+          request.resource.data.updatedAt == request.time
+        ) ||
+        // Action 2: One-time schema migration for legacy workspaces missing manager/admin/accountNames
+        (
+          (!('managerCode' in resource.data) || !('adminCode' in resource.data) || !('accountNames' in resource.data)) &&
+          isValidWorkspace(request.resource.data) &&
+          request.resource.data.id == resource.data.id &&
+          request.resource.data.createdAt == resource.data.createdAt &&
+          request.resource.data.updatedAt == request.time &&
+          request.resource.data.nextNo == resource.data.nextNo &&
+          request.resource.data.managerCode == '111111' &&
+          request.resource.data.adminCode == '999999'
+        ) ||
+        // Action 3: Admin updates license PINs and/or holder names
+        (
+          'adminCode' in resource.data &&
+          (
+            request.resource.data.updatedByCode == resource.data.adminCode ||
+            isActiveAdminCred(request.resource.data.updatedByCode, workspaceId)
+          ) &&
+          isValidWorkspace(request.resource.data) &&
+          request.resource.data.id == resource.data.id &&
+          request.resource.data.createdAt == resource.data.createdAt &&
+          request.resource.data.updatedAt == request.time &&
+          request.resource.data.nextNo == resource.data.nextNo &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'name', 'managerCode', 'adminCode', 'npdCode', 'engBreakdownCode', 'engMarketingCode',
+            'prodJointDrawingCode', 'prodHousingDrawingCode', 'prodLayoutJigCode',
+            'prodJsAccCode', 'prodDrawingVisualCode', 'prodJsFinishingCode',
+            'accountNames', 'updatedByCode', 'updatedAt'
+          ])
+        )
+      );
+      allow delete: if false;
+
+      // =======================================================================
+      // SUBCOLLECTION: /bei_workspaces/{workspaceId}/licenses/{licenseId}
+      // =======================================================================
+      match /licenses/{licenseId} {
+        function isValidLicense(data) {
+          let keys = data.keys();
+          return keys.hasAll([
+              'id', 'workspaceId', 'code', 'displayName', 'role', 'sectionId',
+              'slotKey', 'active', 'isCore', 'actorCode', 'createdAt', 'updatedAt'
+            ]) &&
+            keys.hasOnly([
+              'id', 'workspaceId', 'code', 'displayName', 'role', 'sectionId',
+              'slotKey', 'active', 'isCore', 'actorCode', 'createdAt', 'updatedAt'
+            ]) &&
+            data.id == licenseId &&
+            data.workspaceId == workspaceId &&
+            isValidPin(data.code) &&
+            isValidHolderName(data.displayName) &&
+            isValidRole(data.role) &&
+            isValidSectionId(data.sectionId) &&
+            roleMatchesSection(data.role, data.sectionId) &&
+            data.slotKey is string && data.slotKey.size() <= 40 &&
+            data.active is bool &&
+            data.isCore is bool &&
+            isValidPin(data.actorCode) &&
+            data.createdAt is timestamp &&
+            data.updatedAt is timestamp;
+        }
+
+        function credAfterMatchesLicense(data) {
+          let credAfter = getAfter(/databases/$(database)/documents/bei_credentials/$(data.code)).data;
+          return credAfter != null &&
+            credAfter.updatedAt == request.time &&
+            credAfter.workspaceId == workspaceId &&
+            credAfter.licenseId == licenseId &&
+            credAfter.role == data.role &&
+            credAfter.sectionId == data.sectionId &&
+            credAfter.displayName == data.displayName;
+        }
+
+        function isBootstrapCreate() {
+          return !exists(/databases/$(database)/documents/bei_workspaces/$(workspaceId)) &&
+            getAfter(/databases/$(database)/documents/bei_workspaces/$(workspaceId)).data.createdAt == request.time;
+        }
+
+        allow get: if isValidWorkspaceId(workspaceId) && isValidId(licenseId);
+        allow list: if isValidWorkspaceId(workspaceId) &&
+          resource.data.workspaceId == workspaceId;
+        allow create: if isValidWorkspaceId(workspaceId) &&
+          isValidId(licenseId) &&
+          isValidLicense(request.resource.data) &&
+          request.resource.data.createdAt == request.time &&
+          request.resource.data.updatedAt == request.time &&
+          (isActiveAdminCred(request.resource.data.actorCode, workspaceId) || isBootstrapCreate()) &&
+          credAfterMatchesLicense(request.resource.data);
+        allow update: if isValidWorkspaceId(workspaceId) &&
+          isValidId(licenseId) &&
+          isValidLicense(request.resource.data) &&
+          request.resource.data.id == resource.data.id &&
+          request.resource.data.workspaceId == resource.data.workspaceId &&
+          request.resource.data.createdAt == resource.data.createdAt &&
+          request.resource.data.updatedAt == request.time &&
+          isActiveAdminCred(request.resource.data.actorCode, workspaceId) &&
+          credAfterMatchesLicense(request.resource.data);
+        allow delete: if isValidWorkspaceId(workspaceId) &&
+          isValidId(licenseId) &&
+          resource.data.active == false &&
+          !existsAfter(/databases/$(database)/documents/bei_credentials/$(resource.data.code));
+      }
+
+      // =======================================================================
+      // SUBCOLLECTION: /bei_workspaces/{workspaceId}/projects/{projectId}
+      // =======================================================================
+      match /projects/{projectId} {
+        function isValidProjectFields(data) {
+          let keys = data.keys();
+          return keys.size() == 40 &&
+            keys.hasOnly([
+              'id', 'workspaceId', 'no', 'plant', 'oldAssy', 'newAssy',
+              'model', 'customer', 'cct', 'pic', 'volume', 'requestType',
+              'changeType', 'rfqNo', 'dwgReceived', 'orderDate', 'etdBei',
+              'etaBee', 'totalPo', 'status', 'engProdSections',
+              'bdStartPlan', 'bdStartAct', 'bdFinishPlan', 'bdFinishAct',
+              'engComment', 'beeComment', 'breakdownClosedBy', 'breakdownClosedAtMs',
+              'sentToMktDate', 'sentToMktAtMs', 'mktClosedBy', 'mktComment',
+              'actorCode', 'createdByUid', 'reportedAtMs', 'createdAt', 'updatedAt',
+              'isDeleted', 'deletedAtMs'
+            ]) &&
+            data.id == projectId &&
+            data.workspaceId == workspaceId &&
+            data.no is number && data.no >= 0 &&
+            data.plant in ['HE-EXP', 'HE-DOM'] &&
+            data.oldAssy is string && data.oldAssy.size() <= 120 &&
+            data.newAssy is string && data.newAssy.size() >= 1 && data.newAssy.size() <= 120 &&
+            data.model is string && data.model.size() <= 120 &&
+            data.customer is string && data.customer.size() >= 1 && data.customer.size() <= 120 &&
+            data.cct is number && data.cct >= 0 &&
+            data.pic is string && data.pic.size() <= 80 &&
+            data.volume is string && data.volume.size() <= 80 &&
+            data.requestType in ['RFP', 'RFQ'] &&
+            data.changeType in ['New', 'Modif', '-'] &&
+            data.rfqNo is string && data.rfqNo.size() <= 80 &&
+            data.dwgReceived is string && data.dwgReceived.size() <= 40 &&
+            data.orderDate is string && data.orderDate.size() <= 40 &&
+            data.etdBei is string && data.etdBei.size() <= 40 &&
+            data.etaBee is string && data.etaBee.size() <= 40 &&
+            data.totalPo is number && data.totalPo >= 0 &&
+            data.status in ['open', 'in_progress', 'close_breakdown', 'close'] &&
+            data.engProdSections is map && data.engProdSections.keys().size() == 6 &&
+            data.bdStartPlan is string && data.bdStartPlan.size() <= 40 &&
+            data.bdStartAct is string && data.bdStartAct.size() <= 40 &&
+            data.bdFinishPlan is string && data.bdFinishPlan.size() <= 40 &&
+            data.bdFinishAct is string && data.bdFinishAct.size() <= 40 &&
+            data.engComment is string && data.engComment.size() <= 1500 &&
+            data.beeComment is string && data.beeComment.size() <= 1500 &&
+            data.breakdownClosedBy is string && data.breakdownClosedBy.size() <= 80 &&
+            (data.breakdownClosedAtMs == null || data.breakdownClosedAtMs is number) &&
+            data.sentToMktDate is string && data.sentToMktDate.size() <= 40 &&
+            (data.sentToMktAtMs == null || data.sentToMktAtMs is number) &&
+            data.mktClosedBy is string && data.mktClosedBy.size() <= 80 &&
+            data.mktComment is string && data.mktComment.size() <= 1500 &&
+            data.actorCode is string && data.actorCode.size() == 6 &&
+            data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+            data.reportedAtMs is number && data.reportedAtMs > 0 &&
+            data.createdAt is timestamp &&
+            data.updatedAt is timestamp &&
+            data.isDeleted is bool &&
+            (data.deletedAtMs == null || data.deletedAtMs is number);
+        }
+
+        function canNpdUpdate(next, prev, changed) {
+          return next.status == prev.status && (
+            (
+              prev.status != 'close' &&
+              changed.hasOnly([
+                'plant', 'oldAssy', 'newAssy', 'model', 'customer', 'cct', 'pic',
+                'volume', 'requestType', 'changeType', 'rfqNo', 'dwgReceived',
+                'orderDate', 'etdBei', 'etaBee', 'totalPo', 'actorCode', 'updatedAt'
+              ])
+            ) ||
+            (
+              (prev.status != 'close' || projectId.matches('^sample-[a-zA-Z0-9_\\-]+$')) &&
+              changed.hasOnly(['isDeleted', 'deletedAtMs', 'actorCode', 'updatedAt'])
+            )
+          );
+        }
+
+        function canEngProdUpdate(secKey, next, prev, changed) {
+          return prev.requestType == 'RFP' &&
+            prev.status in ['open', 'in_progress'] &&
+            next.status in ['open', 'in_progress'] &&
+            changed.hasOnly(['engProdSections', 'status', 'actorCode', 'updatedAt']) &&
+            next.engProdSections.diff(prev.engProdSections).affectedKeys().hasOnly([secKey]) &&
+            isValidSectionEntry(next.engProdSections[secKey]);
+        }
+
+        function canEngBreakdownUpdate(next, prev, changed) {
+          return prev.status in ['open', 'in_progress', 'close_breakdown'] && (
+            (
+              prev.status in ['open', 'in_progress'] &&
+              next.status in ['open', 'in_progress'] &&
+              changed.hasOnly([
+                'bdStartPlan', 'bdStartAct', 'bdFinishPlan', 'bdFinishAct',
+                'engComment', 'beeComment', 'status', 'actorCode', 'updatedAt'
+              ])
+            ) ||
+            (
+              prev.status in ['open', 'in_progress'] &&
+              next.status == 'close_breakdown' &&
+              (prev.requestType == 'RFQ' || allSixSectionsClosed(prev.engProdSections)) &&
+              next.breakdownClosedAtMs is number &&
+              next.breakdownClosedBy.size() >= 1 &&
+              changed.hasOnly([
+                'bdStartPlan', 'bdStartAct', 'bdFinishPlan', 'bdFinishAct',
+                'engComment', 'beeComment', 'breakdownClosedBy', 'breakdownClosedAtMs',
+                'status', 'actorCode', 'updatedAt'
+              ])
+            ) ||
+            (
+              prev.status == 'close_breakdown' &&
+              next.status == 'close_breakdown' &&
+              changed.hasOnly([
+                'bdStartPlan', 'bdStartAct', 'bdFinishPlan', 'bdFinishAct',
+                'engComment', 'beeComment', 'actorCode', 'updatedAt'
+              ])
+            )
+          );
+        }
+
+        function canEngMarketingUpdate(next, prev, changed) {
+          return prev.status == 'close_breakdown' &&
+            next.status == 'close' &&
+            next.sentToMktAtMs is number &&
+            next.sentToMktDate.size() >= 1 &&
+            next.mktClosedBy.size() >= 1 &&
+            changed.hasOnly([
+              'status', 'sentToMktDate', 'sentToMktAtMs', 'mktClosedBy',
+              'mktComment', 'actorCode', 'updatedAt'
+            ]);
+        }
+
+        // Manager is strictly read-only; Admin can soft-delete during queue cleanup
+        function isAuthorizedUpdate(next, prev) {
+          let actor = next.actorCode;
+          let changed = next.diff(prev).affectedKeys();
+          let cred = getCredData(actor);
+          let secKey = sectionDbKeyFromSection(cred.sectionId);
+          return credExists(actor) &&
+            isActiveCredInWorkspace(cred, workspaceId) && (
+              (cred.role == 'npd' && canNpdUpdate(next, prev, changed)) ||
+              (cred.role == 'admin' && changed.hasOnly(['isDeleted', 'deletedAtMs', 'actorCode', 'updatedAt'])) ||
+              (cred.role == 'eng_production' && secKey != '' && canEngProdUpdate(secKey, next, prev, changed)) ||
+              (cred.role == 'eng_breakdown' && canEngBreakdownUpdate(next, prev, changed)) ||
+              (cred.role == 'eng_marketing' && canEngMarketingUpdate(next, prev, changed))
+            );
+        }
+
+        function isActiveNpdCred(pin) {
+          let cred = getCredData(pin);
+          return credExists(pin) &&
+            isActiveCredInWorkspace(cred, workspaceId) &&
+            cred.role == 'npd';
+        }
+
+        allow get: if isValidWorkspaceId(workspaceId) && isValidId(projectId);
+        allow list: if isValidWorkspaceId(workspaceId) &&
+          resource.data.workspaceId == workspaceId;
+        allow create: if isValidWorkspaceId(workspaceId) &&
+          isValidId(projectId) &&
+          isValidProjectFields(request.resource.data) &&
+          isValidSectionsMap(request.resource.data.engProdSections) &&
+          request.resource.data.createdAt == request.time &&
+          request.resource.data.updatedAt == request.time &&
+          request.resource.data.isDeleted == false && (
+            (
+              request.resource.data.status == 'open' &&
+              request.resource.data.breakdownClosedAtMs == null &&
+              request.resource.data.sentToMktAtMs == null &&
+              isActiveNpdCred(request.resource.data.actorCode)
+            ) ||
+            isActiveAdminCred(request.resource.data.actorCode, workspaceId)
+          );
+        allow update: if isValidWorkspaceId(workspaceId) &&
+          isValidId(projectId) &&
+          isValidProjectFields(request.resource.data) &&
+          request.resource.data.id == resource.data.id &&
+          request.resource.data.workspaceId == resource.data.workspaceId &&
+          request.resource.data.no == resource.data.no &&
+          request.resource.data.createdByUid == resource.data.createdByUid &&
+          request.resource.data.createdAt == resource.data.createdAt &&
+          request.resource.data.updatedAt == request.time &&
+          isAuthorizedUpdate(request.resource.data, resource.data);
+        allow delete: if isValidWorkspaceId(workspaceId) &&
+          isValidId(projectId) &&
+          resource.data.isDeleted == true;
+      }
+
+      // =======================================================================
+      // SUBCOLLECTION: /bei_workspaces/{workspaceId}/projectPhotos/{photoId}
+      // =======================================================================
+      match /projectPhotos/{photoId} {
+        function isValidPhoto(data) {
+          let keys = data.keys();
+          return keys.hasAll([
+              'id', 'workspaceId', 'projectId', 'sectionId', 'dataUrl',
+              'caption', 'actorCode', 'uploadedByUid', 'createdAt'
+            ]) &&
+            keys.hasOnly([
+              'id', 'workspaceId', 'projectId', 'sectionId', 'dataUrl',
+              'caption', 'actorCode', 'uploadedByUid', 'createdAt'
+            ]) &&
+            data.id == photoId &&
+            data.workspaceId == workspaceId &&
+            isValidId(data.projectId) &&
+            data.sectionId in [
+              'Joint Drawing', 'Housing Drawing', 'Layout Jig',
+              'J/S Acc', 'Drawing Visual', 'J/S Finishing'
+            ] &&
+            data.dataUrl is string && data.dataUrl.size() >= 20 && data.dataUrl.size() <= 260000 &&
+            isOptString(data.caption, 200) &&
+            isValidPin(data.actorCode) &&
+            data.uploadedByUid is string && data.uploadedByUid.size() >= 1 && data.uploadedByUid.size() <= 128 &&
+            data.createdAt is timestamp;
+        }
+
+        function isActiveEngProdCredForSection(pin, sectionId) {
+          let cred = getCredData(pin);
+          return credExists(pin) &&
+            isActiveCredInWorkspace(cred, workspaceId) &&
+            cred.role == 'eng_production' &&
+            cred.sectionId == sectionId;
+        }
+
+        allow get: if isValidWorkspaceId(workspaceId) && isValidId(photoId);
+        allow list: if false;
+        allow create: if isValidWorkspaceId(workspaceId) &&
+          isValidId(photoId) &&
+          isValidPhoto(request.resource.data) &&
+          request.resource.data.createdAt == request.time &&
+          isActiveEngProdCredForSection(
+            request.resource.data.actorCode,
+            request.resource.data.sectionId
+          );
+        allow update: if false;
+        allow delete: if false;
+      }
+    }
+  }
+}
