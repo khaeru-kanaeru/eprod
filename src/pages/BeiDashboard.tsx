@@ -20,7 +20,6 @@ import {
   RotateCcw,
   Search,
 } from 'lucide-react';
-import { QueryDocumentSnapshot } from 'firebase/firestore';
 import { DashboardRecord, ProjectRecord } from '../types/bei';
 import {
   exportDashboardCsv,
@@ -33,6 +32,7 @@ import {
   fetchAllProjectsOnRequest,
   fetchProjectsServerPage,
   fetchWorkspaceStatusCounts,
+  ProjectPageCursor,
   SERVER_PAGE_SIZE,
   WorkspaceStatusCounts,
 } from '../services/beiFirestoreService';
@@ -84,7 +84,7 @@ export function BeiDashboard({
   // Server-side 33-item initial slice + by-request full analytics loader
   const [projects, setProjects] = useState<ProjectRecord[]>([]);
   const [statusCounts, setStatusCounts] = useState<WorkspaceStatusCounts | null>(null);
-  const [lastCursor, setLastCursor] = useState<QueryDocumentSnapshot | null>(null);
+  const [lastCursor, setLastCursor] = useState<ProjectPageCursor | null>(null);
   const [hasMorePages, setHasMorePages] = useState(false);
   const [initialLoading, setInitialLoading] = useState(true);
   const [loadingNextBatch, setLoadingNextBatch] = useState(false);
@@ -121,7 +121,7 @@ export function BeiDashboard({
         if (cancelled) return;
         setStatusCounts(counts);
         setProjects(pageRes.items);
-        setLastCursor(pageRes.lastDoc);
+        setLastCursor(pageRes.lastDoc ?? pageRes.lastCursorValues);
         setHasMorePages(
           pageRes.hasMore && pageRes.items.length < counts.total
         );
@@ -163,7 +163,7 @@ export function BeiDashboard({
         }
         return merged;
       });
-      setLastCursor(pageRes.lastDoc);
+      setLastCursor(pageRes.lastDoc ?? pageRes.lastCursorValues);
       setHasMorePages(pageRes.hasMore);
     } catch (err) {
       onToast?.(

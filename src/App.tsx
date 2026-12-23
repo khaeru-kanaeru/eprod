@@ -22,10 +22,17 @@ import {
 import {
   authenticateBeiCode,
   fetchActiveQueueProjects,
+  getCachedActiveQueueProjects,
   subscribeActiveQueueProjects,
   subscribeBeiCredential,
   subscribeBeiWorkspace,
+  verifyBeiCredentialCached,
 } from './services/beiFirestoreService';
+import {
+  acquireRealtimeLeaderLease,
+  CACHE_TTL,
+  onCrossTabEvent,
+} from './services/firestoreQuotaCache';
 import {
   allEngProdSectionsClosed,
   DEFAULT_WORKSPACE_ID,
@@ -38,6 +45,7 @@ import {
 } from './utils/theme';
 
 const SESSION_STORAGE_KEY = 'bei_drawing_session_v1';
+const HIDDEN_TAB_PAUSE_MS = 60 * 1000;
 
 function loadStoredSession(): BeiSession | null {
   try {
@@ -82,12 +90,20 @@ export default function App() {
   });
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
-  const [activeQueueProjects, setActiveQueueProjects] = useState<ProjectRecord[]>([]);
+  const [activeQueueProjects, setActiveQueueProjects] = useState<ProjectRecord[]>(() => {
+    const stored = loadStoredSession();
+    if (stored?.workspaceId && stored.role !== 'admin') {
+      return getCachedActiveQueueProjects(stored.workspaceId)?.items ?? [];
+    }
+    return [];
+  });
   const [mutationVersion, setMutationVersion] = useState(0);
   const [lightbox, setLightbox] = useState<LightboxState | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
+  const mutationVersionRef = useRef(0);
   const bumpMutationVersion = useCallback(() => {
+    mutationVersionRef.current += 1;
     setMutationVersion((v) => v + 1);
   }, []);
 
@@ -117,25 +133,163 @@ export default function App() {
   );
 
   // Subscribe ONLY to lightweight active queue (open / in_progress / close_breakdown) when logged in (not Admin).
-  // Historical & full-database views paginate strictly at 33 items per page via server-side cursor queries.
+  // Protected against F5 refresh storms (45s persistent cache cooldown), multi-tab duplication (single leader tab),
+  // and background tab waste (pauses listener if tab stays hidden > 60s).
   const workspaceId = session?.workspaceId || (previewDashboard ? DEFAULT_WORKSPACE_ID : '');
   const shouldSubscribeActiveQueue = Boolean(session?.workspaceId && session.role !== 'admin');
+
+  // Cross-tab synchronization: receive active queue pushes & invalidations from sibling tabs (0 Firestore reads)
+  useEffect(() => {
+    if (!workspaceId) return undefined;
+    return onCrossTabEvent((event) => {
+      if (event.workspaceId !== workspaceId) return;
+      if (event.type === 'active_queue_update') {
+        setActiveQueueProjects(event.items as ProjectRecord[]);
+      } else if (event.type === 'invalidate_projects') {
+        mutationVersionRef.current += 1;
+        setMutationVersion((v) => v + 1);
+      }
+    });
+  }, [workspaceId]);
+
+  const activeQueueForceAttachRef = useRef<(() => void) | null>(null);
+
   useEffect(() => {
     if (shouldSubscribeActiveQueue && session?.workspaceId) {
-      const unsub = subscribeActiveQueueProjects(
-        session.workspaceId,
-        (activeItems) => {
-          setActiveQueueProjects(activeItems);
-        },
-        () => {
-          pushToast('Koneksi real-time Firestore mengalami kendala.', 'warning');
+      const wsId = session.workspaceId;
+      const initialCached = getCachedActiveQueueProjects(wsId);
+      if (initialCached) {
+        setActiveQueueProjects(initialCached.items);
+      }
+
+      let disposed = false;
+      let isLeader = false;
+      let unsubSnapshot: (() => void) | null = null;
+      let cooldownTimer: number | null = null;
+      let hiddenPauseTimer: number | null = null;
+
+      const clearTimers = () => {
+        if (cooldownTimer !== null) {
+          window.clearTimeout(cooldownTimer);
+          cooldownTimer = null;
         }
-      );
-      return () => unsub();
+        if (hiddenPauseTimer !== null) {
+          window.clearTimeout(hiddenPauseTimer);
+          hiddenPauseTimer = null;
+        }
+      };
+
+      const detachSnapshot = () => {
+        if (cooldownTimer !== null) {
+          window.clearTimeout(cooldownTimer);
+          cooldownTimer = null;
+        }
+        if (unsubSnapshot) {
+          unsubSnapshot();
+          unsubSnapshot = null;
+        }
+      };
+
+      const attachNow = () => {
+        if (disposed || !isLeader || unsubSnapshot) return;
+        unsubSnapshot = subscribeActiveQueueProjects(
+          wsId,
+          (activeItems) => {
+            if (!disposed) {
+              setActiveQueueProjects(activeItems);
+            }
+          },
+          () => {
+            if (!disposed) {
+              pushToast('Koneksi real-time Firestore mengalami kendala.', 'warning');
+            }
+          }
+        );
+      };
+
+      const scheduleAttach = (bypassCooldown = false) => {
+        if (disposed || !isLeader || unsubSnapshot) return;
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+        if (cooldownTimer !== null) {
+          window.clearTimeout(cooldownTimer);
+          cooldownTimer = null;
+        }
+
+        const cached = getCachedActiveQueueProjects(wsId);
+        if (!bypassCooldown && cached && cached.withinCooldown && mutationVersionRef.current === 0) {
+          const delayMs = Math.max(150, CACHE_TTL.ACTIVE_QUEUE_COOLDOWN_MS - cached.ageMs);
+          cooldownTimer = window.setTimeout(() => {
+            cooldownTimer = null;
+            attachNow();
+          }, delayMs);
+          return;
+        }
+        attachNow();
+      };
+
+      activeQueueForceAttachRef.current = () => {
+        if (!disposed && isLeader && !unsubSnapshot) {
+          scheduleAttach(true);
+        }
+      };
+
+      const releaseLeader = acquireRealtimeLeaderLease(`active_queue:${wsId}`, (leader) => {
+        isLeader = leader;
+        if (leader) {
+          scheduleAttach(false);
+        } else {
+          clearTimers();
+          detachSnapshot();
+          // Hydrate from latest shared cache written by leader tab
+          const latest = getCachedActiveQueueProjects(wsId);
+          if (latest && !disposed) {
+            setActiveQueueProjects(latest.items);
+          }
+        }
+      });
+
+      const handleVisibilityChange = () => {
+        if (disposed) return;
+        if (document.visibilityState === 'hidden') {
+          if (hiddenPauseTimer !== null) window.clearTimeout(hiddenPauseTimer);
+          hiddenPauseTimer = window.setTimeout(() => {
+            hiddenPauseTimer = null;
+            if (document.visibilityState === 'hidden') {
+              detachSnapshot();
+            }
+          }, HIDDEN_TAB_PAUSE_MS);
+        } else {
+          if (hiddenPauseTimer !== null) {
+            window.clearTimeout(hiddenPauseTimer);
+            hiddenPauseTimer = null;
+          }
+          if (isLeader && !unsubSnapshot) {
+            scheduleAttach(false);
+          } else {
+            const latest = getCachedActiveQueueProjects(wsId);
+            if (latest) setActiveQueueProjects(latest.items);
+          }
+        }
+      };
+
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+
+      return () => {
+        disposed = true;
+        activeQueueForceAttachRef.current = null;
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+        clearTimers();
+        detachSnapshot();
+        releaseLeader();
+      };
     }
 
     if (previewDashboard) {
       let cancelled = false;
+      const cached = getCachedActiveQueueProjects(DEFAULT_WORKSPACE_ID);
+      if (cached) {
+        setActiveQueueProjects(cached.items);
+      }
       void fetchActiveQueueProjects(DEFAULT_WORKSPACE_ID)
         .then((items) => {
           if (!cancelled) setActiveQueueProjects(items);
@@ -150,25 +304,38 @@ export default function App() {
     return undefined;
   }, [shouldSubscribeActiveQueue, previewDashboard, session?.workspaceId, pushToast]);
 
+  // If a local mutation occurs while the F5 cooldown timer is still delaying realtime attachment, attach immediately
+  useEffect(() => {
+    if (mutationVersion > 0) {
+      activeQueueForceAttachRef.current?.();
+    }
+  }, [mutationVersion]);
+
   const selfPinRotationLockRef = useRef(false);
 
-  // Subscribe to workspace configuration for Admin view & project numbering context
+  // Subscribe to workspace configuration ONLY for Admin view (non-admin portals never use workspace doc)
   useEffect(() => {
-    if (!session?.workspaceId) {
+    if (!session?.workspaceId || session.role !== 'admin') {
       setWorkspace(null);
-      return;
+      return undefined;
     }
     const unsub = subscribeBeiWorkspace(session.workspaceId, (ws) => {
       setWorkspace(ws);
     });
     return () => unsub();
-  }, [session?.workspaceId]);
+  }, [session?.workspaceId, session?.role]);
 
-  // Subscribe directly to active session's credential so renames, role edits, or deactivation apply live
+  // Credential validation:
+  // - Admin keeps realtime listener so self-PIN rotation & live edits stay synchronized.
+  // - Non-admin roles use 5-minute persistent cache (0 Firestore reads on repeated F5 refreshes)
+  //   and re-verify automatically when returning to the tab after TTL expires.
   useEffect(() => {
-    if (!session?.code) return;
+    if (!session?.code) return undefined;
     const activeCode = session.code;
-    const unsub = subscribeBeiCredential(activeCode, (cred) => {
+
+    const applyCredentialState = (
+      cred: Awaited<ReturnType<typeof verifyBeiCredentialCached>>
+    ) => {
       if (selfPinRotationLockRef.current) return;
       if (!cred || cred.active === false) {
         setSession(null);
@@ -205,9 +372,36 @@ export default function App() {
         saveStoredSession(updated);
         return updated;
       });
-    });
-    return () => unsub();
-  }, [session?.code, pushToast]);
+    };
+
+    if (session.role === 'admin') {
+      const unsub = subscribeBeiCredential(activeCode, (cred) => {
+        applyCredentialState(cred);
+      });
+      return () => unsub();
+    }
+
+    let cancelled = false;
+    const runCachedVerify = () => {
+      void verifyBeiCredentialCached(activeCode)
+        .then((cred) => {
+          if (!cancelled) applyCredentialState(cred);
+        })
+        .catch(() => undefined);
+    };
+
+    runCachedVerify();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        runCachedVerify();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [session?.code, session?.role, pushToast]);
 
   // Enforce Manager view constraint (cannot enter writable portal tab)
   const handleChangeView = useCallback(

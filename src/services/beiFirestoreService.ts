@@ -22,6 +22,17 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
+  broadcastCrossTab,
+  CACHE_TTL,
+  dedupeInFlight,
+  invalidateWorkspaceProjectCaches,
+  readCachedValue,
+  readIdbCache,
+  removeCachedValue,
+  writeCachedValue,
+  writeIdbCache,
+} from './firestoreQuotaCache';
+import {
   BeiCredential,
   BeiLicenseRecord,
   BeiRole,
@@ -441,11 +452,56 @@ export async function authenticateBeiCode(rawCode: string): Promise<BeiCredentia
   const path = `${CREDENTIAL_COLLECTION}/${code}`;
   try {
     const snap = await getDoc(doc(db, CREDENTIAL_COLLECTION, code));
-    if (!snap.exists()) return null;
-    return mapDocToCredential(snap.data() as Record<string, unknown>);
+    if (!snap.exists()) {
+      removeCachedValue(`cred:${code}`);
+      return null;
+    }
+    const cred = mapDocToCredential(snap.data() as Record<string, unknown>);
+    writeCachedValue(`cred:${code}`, cred, CACHE_TTL.CREDENTIAL_MS, {
+      workspaceId: cred.workspaceId,
+    });
+    return cred;
   } catch (err) {
     handleFirestoreError(err, OperationType.GET, path);
   }
+}
+
+/**
+ * Quota-safe credential verification with 5-minute persistent cache across F5 refreshes.
+ * Avoids attaching an extra permanent Firestore realtime listener for every non-admin user.
+ */
+export async function verifyBeiCredentialCached(
+  rawCode: string,
+  options: { forceRefresh?: boolean } = {}
+): Promise<BeiCredential | null> {
+  const code = rawCode.trim();
+  if (!/^[0-9]{6}$/.test(code)) return null;
+
+  const cacheKey = `cred:${code}`;
+  if (!options.forceRefresh) {
+    const cached = readCachedValue<BeiCredential>(cacheKey);
+    if (cached && !cached.expired) {
+      return cached.value;
+    }
+  }
+
+  return dedupeInFlight(`verifyCred:${code}`, async () => {
+    const path = `${CREDENTIAL_COLLECTION}/${code}`;
+    try {
+      const snap = await getDoc(doc(db, CREDENTIAL_COLLECTION, code));
+      if (!snap.exists()) {
+        removeCachedValue(cacheKey);
+        return null;
+      }
+      const cred = mapDocToCredential(snap.data() as Record<string, unknown>);
+      writeCachedValue(cacheKey, cred, CACHE_TTL.CREDENTIAL_MS, {
+        workspaceId: cred.workspaceId,
+      });
+      return cred;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.GET, path);
+    }
+  });
 }
 
 export function subscribeBeiCredential(
@@ -644,6 +700,11 @@ export async function updateWorkspaceCredentials(
     }
 
     await batch.commit();
+
+    for (const meta of LICENSE_SLOT_META) {
+      removeCachedValue(`cred:${oldCodeBySlot[meta.slotKey]}`);
+      removeCachedValue(`cred:${nextCodes[meta.slotKey]}`);
+    }
 
     const updatedWorkspace: BeiWorkspace = {
       ...currentWs,
@@ -998,6 +1059,7 @@ export async function updateBeiLicense(
     }
 
     await batch.commit();
+    removeCachedValue(`cred:${license.code}`);
   } catch (err) {
     if (err instanceof Error && !err.message.startsWith('{') && !err.message.startsWith('Firestore Error:')) {
       throw err;
@@ -1062,6 +1124,8 @@ export async function regenerateBeiLicensePin(
     }
 
     await batch.commit();
+    removeCachedValue(`cred:${license.code}`);
+    removeCachedValue(`cred:${newCode}`);
     return newCode;
   } catch (err) {
     if (err instanceof Error && !err.message.startsWith('{') && !err.message.startsWith('Firestore Error:')) {
@@ -1112,6 +1176,7 @@ export async function deleteBeiLicense(
     deleteBatch.delete(licRef);
     deleteBatch.delete(credRef);
     await deleteBatch.commit();
+    removeCachedValue(`cred:${license.code}`);
   } catch (err) {
     if (err instanceof Error && !err.message.startsWith('{') && !err.message.startsWith('Firestore Error:')) {
       throw err;
@@ -1141,6 +1206,8 @@ export interface WorkspaceStatusCounts {
   deleted: number;
 }
 
+export type ProjectPageCursor = QueryDocumentSnapshot | unknown[];
+
 export interface ServerProjectPageFilter {
   plant?: 'ALL' | PlantCode;
   requestType?: 'ALL' | RequestType;
@@ -1149,16 +1216,27 @@ export interface ServerProjectPageFilter {
   isDeleted?: boolean;
   sortBy?: ServerProjectSort;
   pageSize?: number;
-  cursor?: QueryDocumentSnapshot | null;
+  cursor?: ProjectPageCursor | null;
   includeCount?: boolean;
+  forceRefresh?: boolean;
 }
 
 export interface ServerProjectPageResult {
   items: ProjectRecord[];
   lastDoc: QueryDocumentSnapshot | null;
+  lastCursorValues: unknown[] | null;
   hasMore: boolean;
   totalMatching?: number;
 }
+
+interface PersistedServerPage {
+  items: ProjectRecord[];
+  lastCursorValues: unknown[] | null;
+  hasMore: boolean;
+  totalMatching?: number;
+}
+
+const ACTIVE_QUEUE_LIMIT = 250;
 
 // Session-scoped cache used ONLY when user explicitly triggers full search or full analytics load
 const workspaceFullCatalogCache = new Map<
@@ -1172,11 +1250,94 @@ export function invalidateProjectsQueryCache(workspaceId?: string): void {
   } else {
     workspaceFullCatalogCache.clear();
   }
+  invalidateWorkspaceProjectCaches(workspaceId);
+}
+
+export function extractCursorValues(
+  item: ProjectRecord,
+  sortBy: ServerProjectSort = 'newest'
+): unknown[] {
+  switch (sortBy) {
+    case 'no_desc':
+    case 'no_asc':
+      return [item.no, item.id];
+    case 'status_asc':
+    case 'status_desc':
+      return [item.status, item.reportedAtMs, item.id];
+    case 'deleted_desc':
+      return [item.deletedAtMs ?? 0, item.id];
+    case 'newest':
+    default:
+      return [item.reportedAtMs, item.id];
+  }
+}
+
+function buildFilterSignature(
+  filter: Omit<ServerProjectPageFilter, 'sortBy' | 'pageSize' | 'cursor' | 'includeCount' | 'forceRefresh'>
+): string {
+  const statusInKey = filter.statusIn && filter.statusIn.length > 0 ? filter.statusIn.join(',') : '';
+  return `${filter.plant || 'ALL'}|${filter.requestType || 'ALL'}|${filter.status || 'ALL'}|${statusInKey}|${Boolean(filter.isDeleted) ? '1' : '0'}`;
+}
+
+function serializeCursorKey(
+  cursor: ProjectPageCursor | null | undefined,
+  sortBy: ServerProjectSort = 'newest'
+): string {
+  if (!cursor) return 'p1';
+  if (Array.isArray(cursor)) {
+    return JSON.stringify(cursor);
+  }
+  const d = cursor.data() as Record<string, unknown>;
+  switch (sortBy) {
+    case 'no_desc':
+    case 'no_asc':
+      return JSON.stringify([d.no ?? 0, cursor.id]);
+    case 'status_asc':
+    case 'status_desc':
+      return JSON.stringify([d.status ?? '', d.reportedAtMs ?? 0, cursor.id]);
+    case 'deleted_desc':
+      return JSON.stringify([d.deletedAtMs ?? 0, cursor.id]);
+    case 'newest':
+    default:
+      return JSON.stringify([d.reportedAtMs ?? 0, cursor.id]);
+  }
+}
+
+export function getCachedActiveQueueProjects(
+  workspaceId: string
+): { items: ProjectRecord[]; savedAt: number; ageMs: number; withinCooldown: boolean } | null {
+  const cached = readCachedValue<ProjectRecord[]>(`activeQueue:${workspaceId}`);
+  if (!cached || cached.expired) return null;
+  const ageMs = Math.max(0, Date.now() - cached.savedAt);
+  return {
+    items: cached.value,
+    savedAt: cached.savedAt,
+    ageMs,
+    withinCooldown: ageMs < CACHE_TTL.ACTIVE_QUEUE_COOLDOWN_MS,
+  };
+}
+
+export function saveCachedActiveQueueProjects(
+  workspaceId: string,
+  items: ProjectRecord[],
+  broadcast = false
+): void {
+  writeCachedValue(`activeQueue:${workspaceId}`, items, CACHE_TTL.ACTIVE_QUEUE_STALE_MS, {
+    workspaceId,
+  });
+  if (broadcast) {
+    broadcastCrossTab({
+      type: 'active_queue_update',
+      workspaceId,
+      items,
+      syncedAt: Date.now(),
+    });
+  }
 }
 
 function buildFilterConstraints(
   workspaceId: string,
-  filter: Omit<ServerProjectPageFilter, 'sortBy' | 'pageSize' | 'cursor' | 'includeCount'>
+  filter: Omit<ServerProjectPageFilter, 'sortBy' | 'pageSize' | 'cursor' | 'includeCount' | 'forceRefresh'>
 ): QueryConstraint[] {
   const constraints: QueryConstraint[] = [
     where('workspaceId', '==', workspaceId),
@@ -1215,106 +1376,230 @@ function buildOrderConstraints(sortBy: ServerProjectSort = 'newest'): QueryConst
 }
 
 export async function fetchWorkspaceStatusCounts(
-  workspaceId: string
+  workspaceId: string,
+  options: { forceRefresh?: boolean; activeQueueHint?: ProjectRecord[] } = {}
 ): Promise<WorkspaceStatusCounts> {
-  const colRef = collection(db, WORKSPACE_COLLECTION, workspaceId, 'projects');
-  const colPath = `${WORKSPACE_COLLECTION}/${workspaceId}/projects`;
-  try {
-    const [
-      totalSnap,
-      openSnap,
-      inProgressSnap,
-      closeBdSnap,
-      closeSnap,
-      rfpSnap,
-      rfqSnap,
-      deletedSnap,
-    ] = await Promise.all([
-      getCountFromServer(
-        query(colRef, where('workspaceId', '==', workspaceId), where('isDeleted', '==', false))
-      ),
-      getCountFromServer(
-        query(
-          colRef,
-          where('workspaceId', '==', workspaceId),
-          where('isDeleted', '==', false),
-          where('status', '==', 'open')
-        )
-      ),
-      getCountFromServer(
-        query(
-          colRef,
-          where('workspaceId', '==', workspaceId),
-          where('isDeleted', '==', false),
-          where('status', '==', 'in_progress')
-        )
-      ),
-      getCountFromServer(
-        query(
-          colRef,
-          where('workspaceId', '==', workspaceId),
-          where('isDeleted', '==', false),
-          where('status', '==', 'close_breakdown')
-        )
-      ),
-      getCountFromServer(
-        query(
-          colRef,
-          where('workspaceId', '==', workspaceId),
-          where('isDeleted', '==', false),
-          where('status', '==', 'close')
-        )
-      ),
-      getCountFromServer(
-        query(
-          colRef,
-          where('workspaceId', '==', workspaceId),
-          where('isDeleted', '==', false),
-          where('requestType', '==', 'RFP')
-        )
-      ),
-      getCountFromServer(
-        query(
-          colRef,
-          where('workspaceId', '==', workspaceId),
-          where('isDeleted', '==', false),
-          where('requestType', '==', 'RFQ')
-        )
-      ),
-      getCountFromServer(
-        query(colRef, where('workspaceId', '==', workspaceId), where('isDeleted', '==', true))
-      ),
-    ]);
-
-    return {
-      total: totalSnap.data().count,
-      open: openSnap.data().count,
-      inProgress: inProgressSnap.data().count,
-      closeBreakdown: closeBdSnap.data().count,
-      close: closeSnap.data().count,
-      rfp: rfpSnap.data().count,
-      rfq: rfqSnap.data().count,
-      deleted: deletedSnap.data().count,
-    };
-  } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, colPath);
+  const cacheKey = `counts:${workspaceId}`;
+  if (!options.forceRefresh) {
+    const cached = readCachedValue<WorkspaceStatusCounts>(cacheKey);
+    if (cached && !cached.expired) {
+      return cached.value;
+    }
   }
+
+  return dedupeInFlight(
+    `counts:${workspaceId}:${options.forceRefresh ? 'f' : 'c'}`,
+    async () => {
+      const colRef = collection(db, WORKSPACE_COLLECTION, workspaceId, 'projects');
+      const colPath = `${WORKSPACE_COLLECTION}/${workspaceId}/projects`;
+
+      // Reuse exact live active queue when complete (< ACTIVE_QUEUE_LIMIT) to cut 8 count queries down to 3
+      const cachedQueue = !options.forceRefresh ? getCachedActiveQueueProjects(workspaceId) : null;
+      const activeSource =
+        options.activeQueueHint && options.activeQueueHint.length < ACTIVE_QUEUE_LIMIT
+          ? options.activeQueueHint
+          : cachedQueue && cachedQueue.items.length < ACTIVE_QUEUE_LIMIT
+            ? cachedQueue.items
+            : null;
+
+      try {
+        let open: number;
+        let inProgress: number;
+        let closeBreakdown: number;
+        let close: number;
+        let rfp: number;
+        let deleted: number;
+
+        if (activeSource) {
+          open = activeSource.filter((p) => p.status === 'open').length;
+          inProgress = activeSource.filter((p) => p.status === 'in_progress').length;
+          closeBreakdown = activeSource.filter((p) => p.status === 'close_breakdown').length;
+
+          const [closeSnap, rfpSnap, deletedSnap] = await Promise.all([
+            getCountFromServer(
+              query(
+                colRef,
+                where('workspaceId', '==', workspaceId),
+                where('isDeleted', '==', false),
+                where('status', '==', 'close')
+              )
+            ),
+            getCountFromServer(
+              query(
+                colRef,
+                where('workspaceId', '==', workspaceId),
+                where('isDeleted', '==', false),
+                where('requestType', '==', 'RFP')
+              )
+            ),
+            getCountFromServer(
+              query(colRef, where('workspaceId', '==', workspaceId), where('isDeleted', '==', true))
+            ),
+          ]);
+          close = closeSnap.data().count;
+          rfp = rfpSnap.data().count;
+          deleted = deletedSnap.data().count;
+        } else {
+          // Derive total = open + inProgress + closeBreakdown + close, and rfq = total - rfp (6 queries instead of 8)
+          const [openSnap, inProgressSnap, closeBdSnap, closeSnap, rfpSnap, deletedSnap] =
+            await Promise.all([
+              getCountFromServer(
+                query(
+                  colRef,
+                  where('workspaceId', '==', workspaceId),
+                  where('isDeleted', '==', false),
+                  where('status', '==', 'open')
+                )
+              ),
+              getCountFromServer(
+                query(
+                  colRef,
+                  where('workspaceId', '==', workspaceId),
+                  where('isDeleted', '==', false),
+                  where('status', '==', 'in_progress')
+                )
+              ),
+              getCountFromServer(
+                query(
+                  colRef,
+                  where('workspaceId', '==', workspaceId),
+                  where('isDeleted', '==', false),
+                  where('status', '==', 'close_breakdown')
+                )
+              ),
+              getCountFromServer(
+                query(
+                  colRef,
+                  where('workspaceId', '==', workspaceId),
+                  where('isDeleted', '==', false),
+                  where('status', '==', 'close')
+                )
+              ),
+              getCountFromServer(
+                query(
+                  colRef,
+                  where('workspaceId', '==', workspaceId),
+                  where('isDeleted', '==', false),
+                  where('requestType', '==', 'RFP')
+                )
+              ),
+              getCountFromServer(
+                query(colRef, where('workspaceId', '==', workspaceId), where('isDeleted', '==', true))
+              ),
+            ]);
+
+          open = openSnap.data().count;
+          inProgress = inProgressSnap.data().count;
+          closeBreakdown = closeBdSnap.data().count;
+          close = closeSnap.data().count;
+          rfp = rfpSnap.data().count;
+          deleted = deletedSnap.data().count;
+        }
+
+        const total = open + inProgress + closeBreakdown + close;
+        const rfq = Math.max(0, total - rfp);
+        const result: WorkspaceStatusCounts = {
+          total,
+          open,
+          inProgress,
+          closeBreakdown,
+          close,
+          rfp,
+          rfq,
+          deleted,
+        };
+        writeCachedValue(cacheKey, result, CACHE_TTL.STATUS_COUNTS_MS, { workspaceId });
+        broadcastCrossTab({ type: 'counts_update', workspaceId, counts: result });
+        return result;
+      } catch (err) {
+        handleFirestoreError(err, OperationType.LIST, colPath);
+      }
+    }
+  );
+}
+
+function deriveCountFromStatusCounts(
+  counts: WorkspaceStatusCounts,
+  filter: Omit<ServerProjectPageFilter, 'sortBy' | 'pageSize' | 'cursor' | 'includeCount' | 'forceRefresh'>
+): number | null {
+  const hasPlant = Boolean(filter.plant && filter.plant !== 'ALL');
+  const hasReq = Boolean(filter.requestType && filter.requestType !== 'ALL');
+  const hasStatus = Boolean(filter.status && filter.status !== 'ALL');
+  const hasStatusIn = Boolean(filter.statusIn && filter.statusIn.length > 0);
+
+  if (hasPlant) return null;
+
+  if (filter.isDeleted) {
+    return !hasReq && !hasStatus && !hasStatusIn ? counts.deleted : null;
+  }
+
+  if (!hasReq && !hasStatus && !hasStatusIn) return counts.total;
+  if (hasReq && !hasStatus && !hasStatusIn) {
+    return filter.requestType === 'RFP' ? counts.rfp : counts.rfq;
+  }
+  if (!hasReq && hasStatus && !hasStatusIn) {
+    switch (filter.status) {
+      case 'open':
+        return counts.open;
+      case 'in_progress':
+        return counts.inProgress;
+      case 'close_breakdown':
+        return counts.closeBreakdown;
+      case 'close':
+        return counts.close;
+      default:
+        return null;
+    }
+  }
+  if (!hasReq && !hasStatus && hasStatusIn && filter.statusIn) {
+    let sum = 0;
+    for (const st of filter.statusIn) {
+      if (st === 'open') sum += counts.open;
+      else if (st === 'in_progress') sum += counts.inProgress;
+      else if (st === 'close_breakdown') sum += counts.closeBreakdown;
+      else if (st === 'close') sum += counts.close;
+      else return null;
+    }
+    return sum;
+  }
+  return null;
 }
 
 export async function fetchFilteredProjectsCount(
   workspaceId: string,
-  filter: Omit<ServerProjectPageFilter, 'sortBy' | 'pageSize' | 'cursor' | 'includeCount'> = {}
+  filter: Omit<ServerProjectPageFilter, 'sortBy' | 'pageSize' | 'cursor' | 'includeCount' | 'forceRefresh'> = {},
+  options: { forceRefresh?: boolean } = {}
 ): Promise<number> {
-  const colRef = collection(db, WORKSPACE_COLLECTION, workspaceId, 'projects');
-  const colPath = `${WORKSPACE_COLLECTION}/${workspaceId}/projects`;
-  try {
-    const snap = await getCountFromServer(
-      query(colRef, ...buildFilterConstraints(workspaceId, filter))
-    );
-    return snap.data().count;
-  } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, colPath);
+  const sig = buildFilterSignature(filter);
+  const cacheKey = `fcount:${workspaceId}:${sig}`;
+
+  if (!options.forceRefresh) {
+    // Reuse already-cached WorkspaceStatusCounts when exact filter maps 1:1 (0 reads!)
+    const cachedCounts = readCachedValue<WorkspaceStatusCounts>(`counts:${workspaceId}`);
+    if (cachedCounts && !cachedCounts.expired) {
+      const derived = deriveCountFromStatusCounts(cachedCounts.value, filter);
+      if (derived !== null) return derived;
+    }
+    const cached = readCachedValue<number>(cacheKey);
+    if (cached && !cached.expired) {
+      return cached.value;
+    }
   }
+
+  return dedupeInFlight(`fcount:${workspaceId}:${sig}:${options.forceRefresh ? 'f' : 'c'}`, async () => {
+    const colRef = collection(db, WORKSPACE_COLLECTION, workspaceId, 'projects');
+    const colPath = `${WORKSPACE_COLLECTION}/${workspaceId}/projects`;
+    try {
+      const snap = await getCountFromServer(
+        query(colRef, ...buildFilterConstraints(workspaceId, filter))
+      );
+      const count = snap.data().count;
+      writeCachedValue(cacheKey, count, CACHE_TTL.FILTERED_COUNT_MS, { workspaceId });
+      return count;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, colPath);
+    }
+  });
 }
 
 export async function fetchProjectsServerPage(
@@ -1322,78 +1607,146 @@ export async function fetchProjectsServerPage(
   options: ServerProjectPageFilter = {}
 ): Promise<ServerProjectPageResult> {
   const pageSize = Math.min(SERVER_PAGE_SIZE, Math.max(1, options.pageSize ?? SERVER_PAGE_SIZE));
-  const colRef = collection(db, WORKSPACE_COLLECTION, workspaceId, 'projects');
-  const colPath = `${WORKSPACE_COLLECTION}/${workspaceId}/projects`;
+  const sortBy: ServerProjectSort = options.sortBy ?? 'newest';
+  const filterSig = buildFilterSignature(options);
+  const cursorKey = serializeCursorKey(options.cursor, sortBy);
+  const cacheKey = `page:${workspaceId}:${filterSig}:${sortBy}:${cursorKey}:${pageSize}`;
 
-  const constraints: QueryConstraint[] = [
-    ...buildFilterConstraints(workspaceId, options),
-    ...buildOrderConstraints(options.sortBy),
-  ];
-  if (options.cursor) {
-    constraints.push(startAfter(options.cursor));
+  if (!options.forceRefresh) {
+    const cached = readCachedValue<PersistedServerPage>(cacheKey);
+    if (cached && !cached.expired) {
+      let totalMatching = cached.value.totalMatching;
+      if (options.includeCount && typeof totalMatching !== 'number') {
+        totalMatching = await fetchFilteredProjectsCount(workspaceId, options);
+      }
+      return {
+        items: cached.value.items,
+        lastDoc: null,
+        lastCursorValues: cached.value.lastCursorValues,
+        hasMore: cached.value.hasMore,
+        totalMatching,
+      };
+    }
   }
-  constraints.push(limit(pageSize));
 
-  try {
-    const [pageSnap, totalMatching] = await Promise.all([
-      getDocs(query(colRef, ...constraints)),
-      options.includeCount ? fetchFilteredProjectsCount(workspaceId, options) : Promise.resolve(undefined),
-    ]);
+  return dedupeInFlight(
+    `${cacheKey}:${options.includeCount ? '1' : '0'}:${options.forceRefresh ? 'f' : 'c'}`,
+    async () => {
+      const colRef = collection(db, WORKSPACE_COLLECTION, workspaceId, 'projects');
+      const colPath = `${WORKSPACE_COLLECTION}/${workspaceId}/projects`;
 
-    const items = pageSnap.docs
-      .map((d) => mapDocToProject(d.id, d.data() as Record<string, unknown>))
-      .filter((rec) => !isSampleProject(rec));
+      const constraints: QueryConstraint[] = [
+        ...buildFilterConstraints(workspaceId, options),
+        ...buildOrderConstraints(sortBy),
+      ];
+      if (options.cursor) {
+        if (Array.isArray(options.cursor)) {
+          constraints.push(startAfter(...options.cursor));
+        } else {
+          constraints.push(startAfter(options.cursor));
+        }
+      }
+      constraints.push(limit(pageSize));
 
-    const lastDoc =
-      pageSnap.docs.length > 0 ? pageSnap.docs[pageSnap.docs.length - 1] : null;
-    const hasMore = pageSnap.docs.length === pageSize;
+      try {
+        const [pageSnap, totalMatching] = await Promise.all([
+          getDocs(query(colRef, ...constraints)),
+          options.includeCount
+            ? fetchFilteredProjectsCount(workspaceId, options, {
+                forceRefresh: options.forceRefresh,
+              })
+            : Promise.resolve(undefined),
+        ]);
 
-    return {
-      items,
-      lastDoc,
-      hasMore,
-      totalMatching,
-    };
-  } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, colPath);
-  }
+        const items = pageSnap.docs
+          .map((d) => mapDocToProject(d.id, d.data() as Record<string, unknown>))
+          .filter((rec) => !isSampleProject(rec));
+
+        const lastDoc =
+          pageSnap.docs.length > 0 ? pageSnap.docs[pageSnap.docs.length - 1] : null;
+        const lastItem = items.length > 0 ? items[items.length - 1] : null;
+        const lastCursorValues = lastItem ? extractCursorValues(lastItem, sortBy) : null;
+        const hasMore = pageSnap.docs.length === pageSize;
+
+        // Closed historical items are strictly immutable per firestore.rules -> longer TTL
+        const isClosedArchive = options.status === 'close' && !options.isDeleted;
+        const ttl = isClosedArchive
+          ? CACHE_TTL.CLOSED_ARCHIVE_PAGE_MS
+          : CACHE_TTL.ACTIVE_PAGE_MS;
+
+        writeCachedValue<PersistedServerPage>(
+          cacheKey,
+          {
+            items,
+            lastCursorValues,
+            hasMore,
+            totalMatching,
+          },
+          ttl,
+          { workspaceId, isPageCache: true }
+        );
+
+        return {
+          items,
+          lastDoc,
+          lastCursorValues,
+          hasMore,
+          totalMatching,
+        };
+      } catch (err) {
+        handleFirestoreError(err, OperationType.LIST, colPath);
+      }
+    }
+  );
 }
 
 /**
  * Fetches ONLY non-closed active queue projects (`open`, `in_progress`, `close_breakdown`)
- * bounded by limit(maxItems). Keeps Stage Strip counts and active work portals live without
- * downloading thousands of closed historical items.
+ * bounded by limit(maxItems). Uses persistent cache + in-flight dedup so F5 refreshes
+ * within the cooldown window cost 0 Firestore reads.
  */
 export async function fetchActiveQueueProjects(
   workspaceId: string,
-  maxItems = 250
+  maxItems = ACTIVE_QUEUE_LIMIT,
+  options: { forceRefresh?: boolean } = {}
 ): Promise<ProjectRecord[]> {
-  const colRef = collection(db, WORKSPACE_COLLECTION, workspaceId, 'projects');
-  const colPath = `${WORKSPACE_COLLECTION}/${workspaceId}/projects`;
-  try {
-    const snap = await getDocs(
-      query(
-        colRef,
-        where('workspaceId', '==', workspaceId),
-        where('isDeleted', '==', false),
-        where('status', 'in', ['open', 'in_progress', 'close_breakdown']),
-        orderBy('reportedAtMs', 'desc'),
-        limit(maxItems)
-      )
-    );
-    return snap.docs
-      .map((d) => mapDocToProject(d.id, d.data() as Record<string, unknown>))
-      .filter((rec) => !isSampleProject(rec));
-  } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, colPath);
+  if (!options.forceRefresh) {
+    const cached = getCachedActiveQueueProjects(workspaceId);
+    if (cached && cached.withinCooldown) {
+      return cached.items;
+    }
   }
+
+  return dedupeInFlight(`activeQueue:${workspaceId}:${maxItems}`, async () => {
+    const colRef = collection(db, WORKSPACE_COLLECTION, workspaceId, 'projects');
+    const colPath = `${WORKSPACE_COLLECTION}/${workspaceId}/projects`;
+    try {
+      const snap = await getDocs(
+        query(
+          colRef,
+          where('workspaceId', '==', workspaceId),
+          where('isDeleted', '==', false),
+          where('status', 'in', ['open', 'in_progress', 'close_breakdown']),
+          orderBy('reportedAtMs', 'desc'),
+          limit(maxItems)
+        )
+      );
+      const items = snap.docs
+        .map((d) => mapDocToProject(d.id, d.data() as Record<string, unknown>))
+        .filter((rec) => !isSampleProject(rec));
+      saveCachedActiveQueueProjects(workspaceId, items, true);
+      return items;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, colPath);
+    }
+  });
 }
 
 export function subscribeActiveQueueProjects(
   workspaceId: string,
   onData: (activeQueue: ProjectRecord[]) => void,
   onError?: (err: Error) => void,
-  maxItems = 250
+  maxItems = ACTIVE_QUEUE_LIMIT
 ): () => void {
   const q = query(
     collection(db, WORKSPACE_COLLECTION, workspaceId, 'projects'),
@@ -1410,6 +1763,7 @@ export function subscribeActiveQueueProjects(
       const items = snapshot.docs
         .map((d) => mapDocToProject(d.id, d.data() as Record<string, unknown>))
         .filter((rec) => !isSampleProject(rec));
+      saveCachedActiveQueueProjects(workspaceId, items, true);
       onData(items);
     },
     (err) => {
@@ -1421,59 +1775,76 @@ export function subscribeActiveQueueProjects(
 
 /**
  * Loads all active projects on explicit user request (e.g., Full Dashboard Analytics or text search across history)
- * using sequential cursor pagination and caches them per session until mutated.
+ * using sequential cursor pagination and caches them in Memory + IndexedDB (15 min) across F5 refreshes.
  */
 export async function fetchAllProjectsOnRequest(
   workspaceId: string,
-  onProgress?: (loaded: number) => void
+  onProgress?: (loaded: number) => void,
+  options: { forceRefresh?: boolean } = {}
 ): Promise<ProjectRecord[]> {
-  const cached = workspaceFullCatalogCache.get(workspaceId);
-  if (cached && Date.now() - cached.fetchedAt < 10 * 60 * 1000) {
-    onProgress?.(cached.items.length);
-    return cached.items;
-  }
-
-  const colRef = collection(db, WORKSPACE_COLLECTION, workspaceId, 'projects');
-  const colPath = `${WORKSPACE_COLLECTION}/${workspaceId}/projects`;
-  const all: ProjectRecord[] = [];
-  let cursor: QueryDocumentSnapshot | null = null;
-  const CHUNK_SIZE = 250;
-
-  try {
-    for (let guard = 0; guard < 30; guard += 1) {
-      const constraints: QueryConstraint[] = [
-        where('workspaceId', '==', workspaceId),
-        where('isDeleted', '==', false),
-        orderBy('reportedAtMs', 'desc'),
-        orderBy(documentId(), 'desc'),
-      ];
-      if (cursor) constraints.push(startAfter(cursor));
-      constraints.push(limit(CHUNK_SIZE));
-
-      const snap = await getDocs(query(colRef, ...constraints));
-      if (snap.empty) break;
-
-      snap.docs.forEach((d) => {
-        const rec = mapDocToProject(d.id, d.data() as Record<string, unknown>);
-        if (!isSampleProject(rec)) all.push(rec);
-      });
-      onProgress?.(all.length);
-
-      if (snap.docs.length < CHUNK_SIZE) break;
-      cursor = snap.docs[snap.docs.length - 1];
+  if (!options.forceRefresh) {
+    const cached = workspaceFullCatalogCache.get(workspaceId);
+    if (cached && Date.now() - cached.fetchedAt < CACHE_TTL.FULL_CATALOG_MS) {
+      onProgress?.(cached.items.length);
+      return cached.items;
     }
 
-    workspaceFullCatalogCache.set(workspaceId, { items: all, fetchedAt: Date.now() });
-    return all;
-  } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, colPath);
+    const idbCached = await readIdbCache<ProjectRecord[]>(`fullCatalog:${workspaceId}`);
+    if (idbCached) {
+      workspaceFullCatalogCache.set(workspaceId, {
+        items: idbCached.value,
+        fetchedAt: idbCached.savedAt,
+      });
+      onProgress?.(idbCached.value.length);
+      return idbCached.value;
+    }
   }
+
+  return dedupeInFlight(`fullCatalog:${workspaceId}:${options.forceRefresh ? 'f' : 'c'}`, async () => {
+    const colRef = collection(db, WORKSPACE_COLLECTION, workspaceId, 'projects');
+    const colPath = `${WORKSPACE_COLLECTION}/${workspaceId}/projects`;
+    const all: ProjectRecord[] = [];
+    let cursor: QueryDocumentSnapshot | null = null;
+    const CHUNK_SIZE = 250;
+
+    try {
+      for (let guard = 0; guard < 30; guard += 1) {
+        const constraints: QueryConstraint[] = [
+          where('workspaceId', '==', workspaceId),
+          where('isDeleted', '==', false),
+          orderBy('reportedAtMs', 'desc'),
+          orderBy(documentId(), 'desc'),
+        ];
+        if (cursor) constraints.push(startAfter(cursor));
+        constraints.push(limit(CHUNK_SIZE));
+
+        const snap = await getDocs(query(colRef, ...constraints));
+        if (snap.empty) break;
+
+        snap.docs.forEach((d) => {
+          const rec = mapDocToProject(d.id, d.data() as Record<string, unknown>);
+          if (!isSampleProject(rec)) all.push(rec);
+        });
+        onProgress?.(all.length);
+
+        if (snap.docs.length < CHUNK_SIZE) break;
+        cursor = snap.docs[snap.docs.length - 1];
+      }
+
+      const fetchedAt = Date.now();
+      workspaceFullCatalogCache.set(workspaceId, { items: all, fetchedAt });
+      void writeIdbCache(`fullCatalog:${workspaceId}`, all, CACHE_TTL.FULL_CATALOG_MS, workspaceId);
+      return all;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, colPath);
+    }
+  });
 }
 
 /**
  * Targeted server-first search by user request.
  * Pure numeric queries hit Firestore directly with `where('no', '==', num)` + `limit(33)`.
- * General text queries scan on-demand via session cache and return client-paginated slices of 33.
+ * General text queries scan on-demand via IndexedDB/session cache and return client-paginated slices of 33.
  */
 export async function searchProjectsByRequest(
   workspaceId: string,
@@ -1510,7 +1881,7 @@ export async function searchProjectsByRequest(
 
   // If already cached in memory, filter immediately without extra reads
   const cached = workspaceFullCatalogCache.get(workspaceId);
-  if (cached && Date.now() - cached.fetchedAt < 10 * 60 * 1000) {
+  if (cached && Date.now() - cached.fetchedAt < CACHE_TTL.FULL_CATALOG_MS) {
     return cached.items.filter(matchesClientFilter);
   }
 
@@ -1942,24 +2313,33 @@ export async function fetchProjectPhoto(
   workspaceId: string,
   photoId: string
 ): Promise<ProjectPhoto | null> {
-  const path = `${WORKSPACE_COLLECTION}/${workspaceId}/projectPhotos/${photoId}`;
-  try {
-    const snap = await getDoc(doc(db, WORKSPACE_COLLECTION, workspaceId, 'projectPhotos', photoId));
-    if (!snap.exists()) return null;
-    const d = snap.data();
-    return {
-      id: snap.id,
-      workspaceId: String(d.workspaceId),
-      projectId: String(d.projectId),
-      sectionId: d.sectionId as EngProdSectionId,
-      dataUrl: String(d.dataUrl),
-      caption: String(d.caption || ''),
-      actorCode: String(d.actorCode || ''),
-      uploadedByUid: String(d.uploadedByUid || ''),
-    };
-  } catch (err) {
-    handleFirestoreError(err, OperationType.GET, path);
-  }
+  const idbKey = `photo:${workspaceId}:${photoId}`;
+  const cached = await readIdbCache<ProjectPhoto>(idbKey);
+  if (cached) return cached.value;
+
+  return dedupeInFlight(idbKey, async () => {
+    const path = `${WORKSPACE_COLLECTION}/${workspaceId}/projectPhotos/${photoId}`;
+    try {
+      const snap = await getDoc(doc(db, WORKSPACE_COLLECTION, workspaceId, 'projectPhotos', photoId));
+      if (!snap.exists()) return null;
+      const d = snap.data();
+      const photo: ProjectPhoto = {
+        id: snap.id,
+        workspaceId: String(d.workspaceId),
+        projectId: String(d.projectId),
+        sectionId: d.sectionId as EngProdSectionId,
+        dataUrl: String(d.dataUrl),
+        caption: String(d.caption || ''),
+        actorCode: String(d.actorCode || ''),
+        uploadedByUid: String(d.uploadedByUid || ''),
+      };
+      // Photos are strictly immutable per firestore.rules -> cache long-term in IndexedDB
+      void writeIdbCache(idbKey, photo, CACHE_TTL.PHOTO_MS, workspaceId);
+      return photo;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.GET, path);
+    }
+  });
 }
 
 export async function closeEngProdSection(

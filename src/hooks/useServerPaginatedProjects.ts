@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { QueryDocumentSnapshot } from 'firebase/firestore';
 import { PlantCode, ProjectRecord, ProjectStatus, RequestType } from '../types/bei';
 import {
   fetchProjectsServerPage,
+  ProjectPageCursor,
   searchProjectsByRequest,
   SERVER_PAGE_SIZE,
   ServerProjectSort,
 } from '../services/beiFirestoreService';
+import { CACHE_TTL } from '../services/firestoreQuotaCache';
 
 export interface UseServerPaginatedProjectsOptions {
   workspaceId: string;
@@ -24,7 +25,7 @@ export interface UseServerPaginatedProjectsOptions {
 
 interface CachedPageEntry {
   items: ProjectRecord[];
-  lastDoc: QueryDocumentSnapshot | null;
+  cursor: ProjectPageCursor | null;
   hasMore: boolean;
 }
 
@@ -68,12 +69,14 @@ export function useServerPaginatedProjects(
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Client cache for already-fetched server pages (per filterSignature)
+  // Client cache for already-fetched server pages (supports both DocumentSnapshot & serializable field-value cursors)
   const pageCacheRef = useRef<Map<number, CachedPageEntry>>(new Map());
   const cacheSigRef = useRef<string>('');
   const searchResultsRef = useRef<ProjectRecord[] | null>(null);
   const searchSigRef = useRef<string>('');
   const [localRefreshTick, setLocalRefreshTick] = useState(0);
+  const forceNextFetchRef = useRef(false);
+  const lastManualRefreshAtRef = useRef(0);
 
   // Reset to page 1 when filters or search change
   useEffect(() => {
@@ -81,6 +84,13 @@ export function useServerPaginatedProjects(
   }, [filterSignature, debouncedSearch]);
 
   const refresh = useCallback(() => {
+    const now = Date.now();
+    // Anti-spam cooldown guard against rapid repeated Refresh clicks
+    if (now - lastManualRefreshAtRef.current < CACHE_TTL.MANUAL_REFRESH_COOLDOWN_MS) {
+      return;
+    }
+    lastManualRefreshAtRef.current = now;
+    forceNextFetchRef.current = true;
     pageCacheRef.current.clear();
     searchResultsRef.current = null;
     setLocalRefreshTick((t) => t + 1);
@@ -97,6 +107,8 @@ export function useServerPaginatedProjects(
 
     let cancelled = false;
     const isSearchMode = Boolean(debouncedSearch);
+    const shouldForceRefresh = forceNextFetchRef.current;
+    forceNextFetchRef.current = false;
 
     const load = async () => {
       setLoading(true);
@@ -106,7 +118,7 @@ export function useServerPaginatedProjects(
         if (isSearchMode) {
           const sSig = `${filterSignature}|q=${debouncedSearch}`;
           let matched: ProjectRecord[];
-          if (searchSigRef.current === sSig && searchResultsRef.current) {
+          if (!shouldForceRefresh && searchSigRef.current === sSig && searchResultsRef.current) {
             matched = searchResultsRef.current;
           } else {
             matched = await searchProjectsByRequest(workspaceId, debouncedSearch, {
@@ -128,7 +140,7 @@ export function useServerPaginatedProjects(
           return;
         }
 
-        // Pure server-side cursor pagination (33 items/page)
+        // Pure server-side cursor pagination (33 items/page) backed by persistent cache
         const fullSig = `${filterSignature}|r=${localRefreshTick}`;
         if (cacheSigRef.current !== fullSig) {
           pageCacheRef.current.clear();
@@ -136,27 +148,26 @@ export function useServerPaginatedProjects(
         }
 
         const cached = pageCacheRef.current.get(page);
-        if (cached) {
+        if (cached && !shouldForceRefresh) {
           setItems(cached.items);
           setHasMore(cached.hasMore);
           return;
         }
 
-        // Determine cursor from page - 1 (or walk forward if needed)
-        let cursor: QueryDocumentSnapshot | null = null;
+        // Determine cursor from page - 1 (supports serializable field-value cursors from persistent cache!)
+        let cursor: ProjectPageCursor | null = null;
         if (page > 1) {
           const prev = pageCacheRef.current.get(page - 1);
-          if (prev?.lastDoc) {
-            cursor = prev.lastDoc;
+          if (prev?.cursor) {
+            cursor = prev.cursor;
           } else {
-            // Walk sequentially from nearest cached page
             let walkPage = 1;
-            let walkCursor: QueryDocumentSnapshot | null = null;
+            let walkCursor: ProjectPageCursor | null = null;
             for (let p = page - 1; p >= 1; p -= 1) {
               const entry = pageCacheRef.current.get(p);
-              if (entry?.lastDoc) {
+              if (entry?.cursor) {
                 walkPage = p + 1;
-                walkCursor = entry.lastDoc;
+                walkCursor = entry.cursor;
                 break;
               }
             }
@@ -171,18 +182,20 @@ export function useServerPaginatedProjects(
                 pageSize,
                 cursor: walkCursor,
                 includeCount: p === 1 && totalCount === null,
+                forceRefresh: shouldForceRefresh,
               });
               if (cancelled) return;
+              const stepCursor = stepRes.lastDoc ?? stepRes.lastCursorValues;
               pageCacheRef.current.set(p, {
                 items: stepRes.items,
-                lastDoc: stepRes.lastDoc,
+                cursor: stepCursor,
                 hasMore: stepRes.hasMore,
               });
               if (typeof stepRes.totalMatching === 'number') {
                 setTotalCount(stepRes.totalMatching);
               }
-              walkCursor = stepRes.lastDoc;
-              if (!stepRes.lastDoc) break;
+              walkCursor = stepCursor;
+              if (!stepCursor) break;
             }
             cursor = walkCursor;
           }
@@ -198,12 +211,14 @@ export function useServerPaginatedProjects(
           pageSize,
           cursor,
           includeCount: page === 1,
+          forceRefresh: shouldForceRefresh,
         });
         if (cancelled) return;
 
+        const nextCursor = res.lastDoc ?? res.lastCursorValues;
         pageCacheRef.current.set(page, {
           items: res.items,
-          lastDoc: res.lastDoc,
+          cursor: nextCursor,
           hasMore: res.hasMore,
         });
         setItems(res.items);

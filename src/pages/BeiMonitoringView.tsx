@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpDown,
   CheckCircle2,
@@ -31,11 +31,13 @@ import {
 import {
   fetchProjectsServerPage,
   fetchWorkspaceStatusCounts,
+  ProjectPageCursor,
   searchProjectsByRequest,
   SERVER_PAGE_SIZE,
   ServerProjectSort,
   WorkspaceStatusCounts,
 } from '../services/beiFirestoreService';
+import { CACHE_TTL } from '../services/firestoreQuotaCache';
 import { useServerPaginatedProjects } from '../hooks/useServerPaginatedProjects';
 import { ServerPaginationBar } from '../components/ServerPaginationBar';
 import { ProjectStatusBadge } from '../components/ProjectStatusBadge';
@@ -348,6 +350,9 @@ export function BeiMonitoringView({
   // Server-side workspace counts (all 1,442+ docs via metadata aggregation)
   const [statusCounts, setStatusCounts] = useState<WorkspaceStatusCounts | null>(null);
   const [manualRefreshTick, setManualRefreshTick] = useState(0);
+  const lastManualRefreshAtRef = useRef(0);
+  const lastCountsRefreshTickRef = useRef(0);
+  const lastKanbanRefreshTickRef = useRef(0);
 
   // Client pagination states for active-queue stageFilter & open kanban columns (capped at 33)
   const [stagePage, setStagePage] = useState(1);
@@ -356,7 +361,9 @@ export function BeiMonitoringView({
   useEffect(() => {
     if (!workspaceId) return;
     let cancelled = false;
-    void fetchWorkspaceStatusCounts(workspaceId)
+    const isManualRefresh = manualRefreshTick !== lastCountsRefreshTickRef.current;
+    lastCountsRefreshTickRef.current = manualRefreshTick;
+    void fetchWorkspaceStatusCounts(workspaceId, { forceRefresh: isManualRefresh })
       .then((counts) => {
         if (!cancelled) setStatusCounts(counts);
       })
@@ -417,7 +424,7 @@ export function BeiMonitoringView({
     status: statusTab === 'all' ? 'ALL' : statusTab,
     sortBy: serverSort,
     searchQuery,
-    refreshKey: `${mutationVersion}-${manualRefreshTick}`,
+    refreshKey: mutationVersion,
   });
 
   // Active-queue client filtering (for stageFilter !== 'ALL' and Kanban Open/Progress/Close BD columns)
@@ -477,62 +484,68 @@ export function BeiMonitoringView({
   const [kanbanClosedItems, setKanbanClosedItems] = useState<ProjectRecord[]>([]);
   const [kanbanClosedHasMore, setKanbanClosedHasMore] = useState(false);
   const [kanbanClosedLoading, setKanbanClosedLoading] = useState(false);
-  const [kanbanClosedCursor, setKanbanClosedCursor] = useState<Awaited<ReturnType<typeof fetchProjectsServerPage>>['lastDoc']>(null);
+  const [kanbanClosedCursor, setKanbanClosedCursor] = useState<ProjectPageCursor | null>(null);
   const [kanbanSearchOffset, setKanbanSearchOffset] = useState(0);
   const [kanbanClosedTotalMatch, setKanbanClosedTotalMatch] = useState<number | null>(null);
 
-  const loadKanbanClosedInitial = useCallback(async () => {
-    if (!workspaceId || layoutMode !== 'kanban') return;
-    if (stageFilter !== 'ALL') {
-      setKanbanClosedItems([]);
-      setKanbanClosedHasMore(false);
-      setKanbanClosedTotalMatch(0);
-      return;
-    }
-    setKanbanClosedLoading(true);
-    try {
-      const q = searchQuery.trim();
-      if (q) {
-        const matched = await searchProjectsByRequest(workspaceId, q, {
-          plant: plantFilter,
-          requestType: typeFilter,
-          status: 'close',
-        });
-        setKanbanClosedItems(matched.slice(0, SERVER_PAGE_SIZE));
-        setKanbanSearchOffset(SERVER_PAGE_SIZE);
-        setKanbanClosedHasMore(matched.length > SERVER_PAGE_SIZE);
-        setKanbanClosedTotalMatch(matched.length);
-        setKanbanClosedCursor(null);
-      } else {
-        const res = await fetchProjectsServerPage(workspaceId, {
-          plant: plantFilter,
-          requestType: typeFilter,
-          status: 'close',
-          sortBy: 'newest',
-          pageSize: SERVER_PAGE_SIZE,
-          includeCount: true,
-        });
-        setKanbanClosedItems(res.items);
-        setKanbanClosedCursor(res.lastDoc);
-        setKanbanClosedHasMore(
-          typeof res.totalMatching === 'number'
-            ? res.items.length < res.totalMatching
-            : res.hasMore
-        );
-        setKanbanClosedTotalMatch(res.totalMatching ?? null);
+  const loadKanbanClosedInitial = useCallback(
+    async (forceRefresh = false) => {
+      if (!workspaceId || layoutMode !== 'kanban') return;
+      if (stageFilter !== 'ALL') {
+        setKanbanClosedItems([]);
+        setKanbanClosedHasMore(false);
+        setKanbanClosedTotalMatch(0);
+        return;
       }
-    } catch {
-      setKanbanClosedItems([]);
-      setKanbanClosedHasMore(false);
-    } finally {
-      setKanbanClosedLoading(false);
-    }
-  }, [workspaceId, layoutMode, stageFilter, searchQuery, plantFilter, typeFilter]);
+      setKanbanClosedLoading(true);
+      try {
+        const q = searchQuery.trim();
+        if (q) {
+          const matched = await searchProjectsByRequest(workspaceId, q, {
+            plant: plantFilter,
+            requestType: typeFilter,
+            status: 'close',
+          });
+          setKanbanClosedItems(matched.slice(0, SERVER_PAGE_SIZE));
+          setKanbanSearchOffset(SERVER_PAGE_SIZE);
+          setKanbanClosedHasMore(matched.length > SERVER_PAGE_SIZE);
+          setKanbanClosedTotalMatch(matched.length);
+          setKanbanClosedCursor(null);
+        } else {
+          const res = await fetchProjectsServerPage(workspaceId, {
+            plant: plantFilter,
+            requestType: typeFilter,
+            status: 'close',
+            sortBy: 'newest',
+            pageSize: SERVER_PAGE_SIZE,
+            includeCount: true,
+            forceRefresh,
+          });
+          setKanbanClosedItems(res.items);
+          setKanbanClosedCursor(res.lastDoc ?? res.lastCursorValues);
+          setKanbanClosedHasMore(
+            typeof res.totalMatching === 'number'
+              ? res.items.length < res.totalMatching
+              : res.hasMore
+          );
+          setKanbanClosedTotalMatch(res.totalMatching ?? null);
+        }
+      } catch {
+        setKanbanClosedItems([]);
+        setKanbanClosedHasMore(false);
+      } finally {
+        setKanbanClosedLoading(false);
+      }
+    },
+    [workspaceId, layoutMode, stageFilter, searchQuery, plantFilter, typeFilter]
+  );
 
   useEffect(() => {
     if (layoutMode !== 'kanban') return;
+    const isManualRefresh = manualRefreshTick !== lastKanbanRefreshTickRef.current;
+    lastKanbanRefreshTickRef.current = manualRefreshTick;
     const timer = window.setTimeout(() => {
-      void loadKanbanClosedInitial();
+      void loadKanbanClosedInitial(isManualRefresh);
     }, searchQuery.trim() ? 300 : 0);
     return () => window.clearTimeout(timer);
   }, [layoutMode, loadKanbanClosedInitial, mutationVersion, manualRefreshTick, searchQuery]);
@@ -564,7 +577,7 @@ export function BeiMonitoringView({
           includeCount: false,
         });
         setKanbanClosedItems((prev) => [...prev, ...res.items]);
-        setKanbanClosedCursor(res.lastDoc);
+        setKanbanClosedCursor(res.lastDoc ?? res.lastCursorValues);
         setKanbanClosedHasMore(res.hasMore && res.items.length === SERVER_PAGE_SIZE);
       }
     } finally {
@@ -1093,6 +1106,11 @@ export function BeiMonitoringView({
                 onPrev={listServerPaginated.goPrev}
                 onNext={listServerPaginated.goNext}
                 onRefresh={() => {
+                  const now = Date.now();
+                  if (now - lastManualRefreshAtRef.current < CACHE_TTL.MANUAL_REFRESH_COOLDOWN_MS) {
+                    return;
+                  }
+                  lastManualRefreshAtRef.current = now;
                   listServerPaginated.refresh();
                   setManualRefreshTick((t) => t + 1);
                 }}
