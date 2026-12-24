@@ -41,7 +41,7 @@ export const ENG_PROD_SECTIONS: readonly EngProdSectionId[] = [
 export type PlantCode = 'HE-EXP' | 'HE-DOM';
 export type RequestType = 'RFP' | 'RFQ';
 export type ChangeType = 'New' | 'Modif' | '-';
-export type ProjectStatus = 'open' | 'in_progress' | 'close_breakdown' | 'close';
+export type ProjectStatus = 'open' | 'in_progress' | 'close_breakdown' | 'sent_to_mkt' | 'close';
 export type SectionStatus = 'open' | 'close';
 
 export interface SectionProgressEntry {
@@ -51,6 +51,7 @@ export interface SectionProgressEntry {
   closedBy: string;
   closedAtMs: number | null;
   updatedAtMs: number | null;
+  startPlanDate?: string;
 }
 
 export type EngProdSectionsMap = Record<EngProdSectionId, SectionProgressEntry>;
@@ -179,6 +180,7 @@ export interface BreakdownInput {
   bdFinishAct: string;
   engComment: string;
   beeComment: string;
+  sectionStartPlans?: Partial<Record<EngProdSectionId, string>>;
 }
 
 export interface ProjectPhoto {

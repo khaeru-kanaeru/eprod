@@ -15,7 +15,13 @@ import {
   LightboxState,
   ProjectRecord,
 } from '../types/bei';
-import { formatDateShort, formatDateTimeId } from '../utils/bei';
+import {
+  compareProjectsByNearestDue,
+  evaluateDueStatus,
+  formatDateShort,
+  formatDateTimeId,
+  getTargetDateForQueue,
+} from '../utils/bei';
 import {
   fetchWorkspaceStatusCounts,
   SERVER_PAGE_SIZE,
@@ -81,34 +87,52 @@ export function EngProductionPortal({
     };
   }, [session.workspaceId, mutationVersion]);
 
-  // CRITICAL RULE: Only RFP items enter ENG Production!
-  const activeRfpProjects = useMemo(
-    () => activeQueueProjects.filter((p) => p.requestType === 'RFP'),
+  // CRITICAL RULE: Only RFP items that already completed Send PL to Marketing enter ENG Production queue!
+  const activeRfpQueued = useMemo(
+    () =>
+      activeQueueProjects.filter(
+        (p) => p.requestType === 'RFP' && p.status === 'sent_to_mkt'
+      ),
+    [activeQueueProjects]
+  );
+
+  const waitingUpstreamCount = useMemo(
+    () =>
+      activeQueueProjects.filter(
+        (p) =>
+          p.requestType === 'RFP' &&
+          (p.status === 'open' || p.status === 'in_progress' || p.status === 'close_breakdown')
+      ).length,
     [activeQueueProjects]
   );
 
   const openAllRfp = useMemo(
-    () => activeRfpProjects.filter((p) => p.engProdSections[sectionId]?.status !== 'close'),
-    [activeRfpProjects, sectionId]
+    () =>
+      activeRfpQueued
+        .filter((p) => p.engProdSections[sectionId]?.status !== 'close')
+        .sort((a, b) => compareProjectsByNearestDue(a, b, 'production', sectionId)),
+    [activeRfpQueued, sectionId]
   );
 
   const closedInActive = useMemo(
-    () =>
-      activeRfpProjects.filter(
-        (p) =>
-          p.engProdSections[sectionId]?.status === 'close' &&
-          p.status !== 'close_breakdown' &&
-          p.status !== 'close'
-      ),
-    [activeRfpProjects, sectionId]
+    () => activeRfpQueued.filter((p) => p.engProdSections[sectionId]?.status === 'close'),
+    [activeRfpQueued, sectionId]
   );
 
   const stats = useMemo(() => {
     const openCount = openAllRfp.length;
-    const total = statusCounts?.rfp ?? activeRfpProjects.length;
-    const closedCount = Math.max(closedInActive.length, total - openCount);
-    return { total, openCount, closedCount };
-  }, [statusCounts, activeRfpProjects.length, openAllRfp.length, closedInActive.length]);
+    const overdueCount = openAllRfp.filter(
+      (p) =>
+        evaluateDueStatus(getTargetDateForQueue(p, 'production', sectionId).iso, false).status ===
+        'overdue'
+    ).length;
+    const total = statusCounts?.rfp ?? activeRfpQueued.length + waitingUpstreamCount;
+    const closedCount = Math.max(
+      closedInActive.length,
+      total - openCount - waitingUpstreamCount
+    );
+    return { total, openCount, overdueCount, closedCount, waitingUpstreamCount };
+  }, [statusCounts, activeRfpQueued.length, openAllRfp, closedInActive.length, waitingUpstreamCount, sectionId]);
 
   const q = search.trim().toLowerCase();
 
@@ -132,13 +156,13 @@ export function EngProductionPortal({
     return openList.slice(start, start + SERVER_PAGE_SIZE);
   }, [openList, openPage]);
 
-  // Server pagination (33 items/page) for Closed (close_breakdown + close)
+  // Server pagination (33 items/page) for historically closed RFP items (status === 'close')
   const closedServerPaginated = useServerPaginatedProjects({
     workspaceId: session.workspaceId,
     enabled: (viewMode === 'list' && tab === 'close') || viewMode === 'grid',
     pageSize: SERVER_PAGE_SIZE,
     requestType: 'RFP',
-    statusIn: ['close_breakdown', 'close'],
+    status: 'close',
     searchQuery: search,
     refreshKey: mutationVersion,
   });
@@ -153,7 +177,7 @@ export function EngProductionPortal({
     refreshKey: mutationVersion,
   });
 
-  // Combine in_progress closed items on Page 1 with server-paginated close_breakdown/close items
+  // Combine sent_to_mkt closed items on Page 1 with server-paginated close items
   const closedDisplayItems = useMemo(() => {
     if (closedServerPaginated.page === 1 && closedInActiveFiltered.length > 0) {
       return [...closedInActiveFiltered, ...closedServerPaginated.items].slice(0, SERVER_PAGE_SIZE);
@@ -184,17 +208,33 @@ export function EngProductionPortal({
             Portal ENG Production — {sectionId}
           </h1>
           <p className="text-xs text-[#64748B] mt-0.5">
-            Hanya menampilkan item berstatus <strong>RFP</strong>. Anda dapat melakukan close mandiri untuk section <strong>{sectionId}</strong> beserta remarks dan lampiran gambar (<strong>Ctrl+V</strong>).
+            Antrian khusus item <strong>RFP</strong> yang sudah selesai <strong>Send PL to Marketing</strong>. Diurutkan dari <strong>Start Plan Date</strong> section terdekat. Saat semua 6/6 section CLOSE, project otomatis <strong>CLOSE TOTAL</strong>.
           </p>
         </div>
 
-        <div className="flex items-center gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
           <div className="px-3.5 py-2 rounded-xl border border-orange-200 bg-orange-50">
             <div className="text-[0.62rem] font-extrabold uppercase text-orange-700">Open {sectionId}</div>
             <div className="font-display font-extrabold text-xl font-mono-tabular text-orange-700 leading-none mt-0.5">
               {stats.openCount.toLocaleString('id-ID')}
             </div>
           </div>
+          {stats.overdueCount > 0 && (
+            <div className="px-3.5 py-2 rounded-xl border border-rose-200 bg-rose-50">
+              <div className="text-[0.62rem] font-extrabold uppercase text-rose-700">Lewat Deadline</div>
+              <div className="font-display font-extrabold text-xl font-mono-tabular text-rose-700 leading-none mt-0.5">
+                {stats.overdueCount.toLocaleString('id-ID')}
+              </div>
+            </div>
+          )}
+          {stats.waitingUpstreamCount > 0 && (
+            <div className="px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50">
+              <div className="text-[0.62rem] font-extrabold uppercase text-slate-600">Antri BD/PL</div>
+              <div className="font-display font-extrabold text-xl font-mono-tabular text-slate-700 leading-none mt-0.5">
+                {stats.waitingUpstreamCount.toLocaleString('id-ID')}
+              </div>
+            </div>
+          )}
           <div className="px-3.5 py-2 rounded-xl border border-emerald-200 bg-emerald-50">
             <div className="text-[0.62rem] font-extrabold uppercase text-emerald-700">Closed {sectionId}</div>
             <div className="font-display font-extrabold text-xl font-mono-tabular text-emerald-700 leading-none mt-0.5">
@@ -266,7 +306,7 @@ export function EngProductionPortal({
                   <th className="px-3 py-2.5">No</th>
                   <th className="px-3 py-2.5">Plant</th>
                   <th className="px-3 py-2.5">Assy No &amp; Customer</th>
-                  <th className="px-3 py-2.5">CCT / Order</th>
+                  <th className="px-3 py-2.5">Start Plan / Target</th>
                   <th className="px-3 py-2.5">Progress 6 Section ENG Prod</th>
                   <th className="px-3 py-2.5">Status {sectionId}</th>
                   <th className="px-3 py-2.5">Status Project</th>
@@ -286,20 +326,24 @@ export function EngProductionPortal({
                 ) : listItems.length === 0 ? (
                   <tr>
                     <td colSpan={8} className="px-4 py-12 text-center text-[#64748B]">
-                      Tidak ada item RFP {tab === 'open' ? 'yang masih OPEN' : tab === 'close' ? 'yang sudah CLOSED' : ''} untuk section <strong>{sectionId}</strong>.
+                      Tidak ada item RFP {tab === 'open' ? 'yang siap dikerjakan (setelah Send PL to Marketing)' : tab === 'close' ? 'yang sudah CLOSED' : ''} untuk section <strong>{sectionId}</strong>.
                     </td>
                   </tr>
                 ) : (
                   listItems.map((p) => {
                     const secEntry = p.engProdSections[sectionId];
                     const isClosed = secEntry?.status === 'close';
-                    const canEdit = p.status === 'open' || p.status === 'in_progress';
+                    const canEdit = p.status === 'sent_to_mkt';
+                    const target = getTargetDateForQueue(p, 'production', sectionId);
+                    const due = evaluateDueStatus(target.iso, isClosed || !canEdit);
 
                     return (
                       <tr
                         key={p.id}
                         onClick={() => setDetailProject(p)}
-                        className="hover:bg-[#F4F8FF] cursor-pointer transition-colors"
+                        className={`cursor-pointer transition-colors ${
+                          due.rowClass || 'hover:bg-[#F4F8FF]'
+                        }`}
                       >
                         <td className="px-3 py-3 font-mono-tabular font-extrabold text-[#1D6BFF] whitespace-nowrap">
                           <span>#{p.no}</span>
@@ -317,8 +361,25 @@ export function EngProductionPortal({
                           </div>
                         </td>
                         <td className="px-3 py-3 font-mono-tabular text-[0.68rem] whitespace-nowrap">
-                          <div className="font-bold text-[#0B162C]">{p.cct || '—'} CCT</div>
-                          <div className="text-[#64748B]">{formatDateShort(p.orderDate)}</div>
+                          {target.iso ? (
+                            <div className="space-y-0.5">
+                              <div className={`font-bold ${due.dateTextClass}`}>
+                                {formatDateShort(target.iso)}
+                              </div>
+                              <div className="flex items-center gap-1 text-[0.62rem] text-[#64748B]">
+                                <span>{target.label}</span>
+                                {due.badgeText && (
+                                  <span
+                                    className={`px-1.5 py-0.2 rounded border text-[0.58rem] font-extrabold ${due.badgeClass}`}
+                                  >
+                                    {due.badgeText}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          ) : (
+                            <span className="text-[#94A3B8]">Belum diatur</span>
+                          )}
                         </td>
                         <td className="px-3 py-3">
                           <SectionProgressPills
@@ -353,7 +414,7 @@ export function EngProductionPortal({
                           ) : (
                             <span className="inline-flex items-center gap-1 font-bold text-orange-700">
                               <Clock className="w-3.5 h-3.5" />
-                              OPEN
+                              {canEdit ? 'OPEN' : 'ANTRI BD/PL'}
                             </span>
                           )}
                         </td>
@@ -478,12 +539,16 @@ export function EngProductionPortal({
             ) : (
               <div className="divide-y divide-[#E6EDF7] max-h-[64vh] overflow-y-auto">
                 {pagedOpenList.map((p) => {
-                  const canEdit = p.status === 'open' || p.status === 'in_progress';
+                  const canEdit = p.status === 'sent_to_mkt';
+                  const target = getTargetDateForQueue(p, 'production', sectionId);
+                  const due = evaluateDueStatus(target.iso, false);
                   return (
                     <div
                       key={p.id}
                       onClick={() => setDetailProject(p)}
-                      className="px-4 py-3 hover:bg-[#F8FAFD] cursor-pointer transition-colors space-y-2"
+                      className={`px-4 py-3 cursor-pointer transition-colors space-y-2 ${
+                        due.rowClass || 'hover:bg-[#F8FAFD]'
+                      }`}
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
@@ -495,12 +560,22 @@ export function EngProductionPortal({
                               {p.plant} · RFP
                             </span>
                             <ProjectStatusBadge status={p.status} compact />
+                            {due.badgeText && (
+                              <span
+                                className={`px-1.5 py-0.5 rounded border text-[0.6rem] font-extrabold ${due.badgeClass}`}
+                              >
+                                {due.badgeText}
+                              </span>
+                            )}
                           </div>
                           <div className="font-mono-tabular font-bold text-sm text-[#0B162C] mt-0.5 truncate">
                             {p.newAssy}
                           </div>
                           <div className="text-[0.68rem] text-[#64748B]">
-                            {p.customer} · {p.model || '—'} · CCT {p.cct || '—'} · Order {formatDateShort(p.orderDate)}
+                            {p.customer} · {p.model || '—'} ·{' '}
+                            <span className={`font-mono-tabular ${due.dateTextClass}`}>
+                              {target.label ? `${target.label}: ${formatDateShort(target.iso)}` : 'Belum ada Start Plan'}
+                            </span>
                           </div>
                         </div>
 
@@ -589,7 +664,7 @@ export function EngProductionPortal({
               <div className="divide-y divide-[#E6EDF7] max-h-[64vh] overflow-y-auto">
                 {closedDisplayItems.map((p) => {
                   const secEntry = p.engProdSections[sectionId];
-                  const canEdit = p.status === 'open' || p.status === 'in_progress';
+                  const canEdit = p.status === 'sent_to_mkt';
                   return (
                     <div
                       key={p.id}

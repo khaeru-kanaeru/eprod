@@ -23,10 +23,13 @@ import {
   ProjectStatus,
 } from '../types/bei';
 import {
-  allEngProdSectionsClosed,
+  compareProjectsByNearestDue,
   countClosedSections,
+  evaluateDueStatus,
   formatDateShort,
   formatDateTimeId,
+  getTargetDateForQueue,
+  QueueTargetKind,
 } from '../utils/bei';
 import {
   fetchProjectsServerPage,
@@ -65,13 +68,13 @@ const SECTION_TILE_SHORT: Record<EngProdSectionId, string> = {
 
 const ALL_STAGES: Array<{ key: StageKey; shortLabel: string; label: string }> = [
   { key: 'NPD', shortLabel: 'NPD', label: 'NPD Input' },
+  { key: 'BREAKDOWN', shortLabel: 'BD', label: 'ENG Breakdown' },
+  { key: 'MARKETING', shortLabel: 'MKT', label: 'Send PL to Marketing' },
   ...ENG_PROD_SECTIONS.map((sec) => ({
     key: sec as StageKey,
     shortLabel: SECTION_TILE_SHORT[sec],
     label: sec,
   })),
-  { key: 'BREAKDOWN', shortLabel: 'BD', label: 'ENG Breakdown' },
-  { key: 'MARKETING', shortLabel: 'MKT', label: 'ENG Marketing' },
 ];
 
 function buildPipelineCells(p: ProjectRecord): PipelineStageCell[] {
@@ -83,47 +86,20 @@ function buildPipelineCells(p: ProjectRecord): PipelineStageCell[] {
     tooltip: `NPD Input: SELESAI (${formatDateTimeId(p.reportedAtMs)})`,
   };
 
-  const secCells: PipelineStageCell[] = ENG_PROD_SECTIONS.map((sec) => {
-    if (p.requestType !== 'RFP') {
-      return {
-        key: sec,
-        shortLabel: SECTION_TILE_SHORT[sec],
-        fullLabel: sec,
-        state: 'na',
-        tooltip: `${sec}: N/A (RFQ melewati ENG Production)`,
-      };
-    }
-    const entry = p.engProdSections[sec];
-    const isClosed = entry?.status === 'close';
-    return {
-      key: sec,
-      shortLabel: SECTION_TILE_SHORT[sec],
-      fullLabel: sec,
-      state: isClosed ? 'closed' : 'open',
-      tooltip: isClosed
-        ? `${sec}: CLOSE (${formatDateTimeId(entry.closedAtMs)})${entry.remarks ? ` — ${entry.remarks}` : ''}`
-        : `${sec}: OPEN`,
-    };
-  });
-
-  const allProdDone = p.requestType === 'RFQ' || allEngProdSectionsClosed(p.engProdSections);
-  const bdState: TileState =
-    p.status === 'close_breakdown' || p.status === 'close'
-      ? 'closed'
-      : p.bdStartAct
-        ? 'progress'
-        : allProdDone
-          ? 'pending'
-          : 'open';
+  const bdDone =
+    p.status === 'close_breakdown' || p.status === 'sent_to_mkt' || p.status === 'close';
+  const bdState: TileState = bdDone
+    ? 'closed'
+    : p.bdStartAct
+      ? 'progress'
+      : 'pending';
 
   const bdTooltip =
     bdState === 'closed'
       ? `ENG Breakdown: CLOSE (${formatDateTimeId(p.breakdownClosedAtMs)})`
       : bdState === 'progress'
         ? `ENG Breakdown: ON PROGRESS (Start Act ${formatDateShort(p.bdStartAct)})`
-        : bdState === 'pending'
-          ? 'ENG Breakdown: SIAP CLOSE BD (semua prasyarat selesai)'
-          : `ENG Breakdown: Menunggu ${6 - countClosedSections(p.engProdSections)} section ENG Prod`;
+        : 'ENG Breakdown: ANTRI DARI NPD (siap dikerjakan & set Start Plan)';
 
   const bdCell: PipelineStageCell = {
     key: 'BREAKDOWN',
@@ -134,7 +110,7 @@ function buildPipelineCells(p: ProjectRecord): PipelineStageCell[] {
   };
 
   const mktState: TileState =
-    p.status === 'close'
+    p.status === 'sent_to_mkt' || p.status === 'close'
       ? 'closed'
       : p.status === 'close_breakdown'
         ? 'pending'
@@ -142,20 +118,64 @@ function buildPipelineCells(p: ProjectRecord): PipelineStageCell[] {
 
   const mktTooltip =
     mktState === 'closed'
-      ? `ENG Marketing: CLOSE TOTAL (${formatDateTimeId(p.sentToMktAtMs)})`
+      ? p.requestType === 'RFQ'
+        ? `Send PL to Marketing: SELESAI & CLOSE TOTAL (${formatDateTimeId(p.sentToMktAtMs)})`
+        : `Send PL to Marketing: SELESAI (${formatDateTimeId(p.sentToMktAtMs)})`
       : mktState === 'pending'
-        ? 'ENG Marketing: Menunggu Sent to BEI MKT'
-        : 'ENG Marketing: Belum masuk antrian';
+        ? 'Send PL to Marketing: Menunggu pengiriman PL ke Marketing'
+        : 'Send PL to Marketing: Menunggu ENG Breakdown selesai';
 
   const mktCell: PipelineStageCell = {
     key: 'MARKETING',
     shortLabel: 'MKT',
-    fullLabel: 'ENG Marketing',
+    fullLabel: 'Send PL to Marketing',
     state: mktState,
     tooltip: mktTooltip,
   };
 
-  return [npdCell, ...secCells, bdCell, mktCell];
+  const secCells: PipelineStageCell[] = ENG_PROD_SECTIONS.map((sec) => {
+    if (p.requestType !== 'RFP') {
+      return {
+        key: sec,
+        shortLabel: SECTION_TILE_SHORT[sec],
+        fullLabel: sec,
+        state: 'na',
+        tooltip: `${sec}: N/A (RFQ selesai setelah Send PL to Marketing)`,
+      };
+    }
+    const entry = p.engProdSections[sec];
+    const isClosed = entry?.status === 'close';
+    const startPlanSuffix = entry?.startPlanDate
+      ? ` · Start Plan ${formatDateShort(entry.startPlanDate)}`
+      : '';
+    if (isClosed) {
+      return {
+        key: sec,
+        shortLabel: SECTION_TILE_SHORT[sec],
+        fullLabel: sec,
+        state: 'closed',
+        tooltip: `${sec}: CLOSE (${formatDateTimeId(entry.closedAtMs)})${startPlanSuffix}${entry.remarks ? ` — ${entry.remarks}` : ''}`,
+      };
+    }
+    if (p.status === 'sent_to_mkt') {
+      return {
+        key: sec,
+        shortLabel: SECTION_TILE_SHORT[sec],
+        fullLabel: sec,
+        state: 'open',
+        tooltip: `${sec}: ANTRI / OPEN${startPlanSuffix}`,
+      };
+    }
+    return {
+      key: sec,
+      shortLabel: SECTION_TILE_SHORT[sec],
+      fullLabel: sec,
+      state: 'na',
+      tooltip: `${sec}: Menunggu selesai ENG Breakdown & Send PL to Marketing${startPlanSuffix}`,
+    };
+  });
+
+  return [npdCell, bdCell, mktCell, ...secCells];
 }
 
 function getTileClass(state: TileState): string {
@@ -209,8 +229,8 @@ function PipelineStrip({
   compact?: boolean;
   highlightStage?: 'ALL' | StageKey;
 }) {
-  const prodFlowCells = cells.slice(0, 7);
-  const finalStageCells = cells.slice(7);
+  const initialStageCells = cells.slice(0, 3);
+  const prodSectionCells = cells.slice(3);
 
   return (
     <div
@@ -219,47 +239,11 @@ function PipelineStrip({
       aria-label="Progres Alur"
     >
       <div
-        className={`mon-grid-strip grid grid-cols-7 flex-[7] min-w-0 px-0.5 ${
-          compact ? 'gap-[2px]' : 'gap-[3px] sm:gap-1'
-        }`}
-      >
-        {prodFlowCells.map((cell) => {
-          const isHighlighted = highlightStage !== 'ALL' && highlightStage === cell.key;
-          return (
-            <div
-              key={cell.key}
-              title={cell.tooltip}
-              className={`mon-tile ${getTileClass(cell.state)} min-w-0 ${
-                compact
-                  ? 'py-1 px-0 rounded-[4px] min-h-[28px]'
-                  : 'py-1.5 px-0.5 rounded-[5px] min-h-[38px]'
-              } ${isHighlighted ? 'ring-2 ring-[#1D6BFF] ring-offset-1 z-10' : ''}`}
-            >
-              <div className="mon-tile-inner gap-0.5 min-w-0">
-                <span
-                  className={`mon-tile-label ${
-                    compact
-                      ? 'text-[0.42rem] sm:text-[0.48rem]'
-                      : 'text-[0.44rem] sm:text-[0.52rem] xl:text-[0.58rem]'
-                  }`}
-                >
-                  {cell.shortLabel}
-                </span>
-                {getTileIcon(cell.state, compact)}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-
-      <div className="w-px bg-[#CBD5E1] self-stretch my-0.5 shrink-0" aria-hidden="true" />
-
-      <div
-        className={`grid grid-cols-2 flex-[2.2] min-w-0 ${
+        className={`grid grid-cols-3 flex-[3.1] min-w-0 ${
           compact ? 'gap-[3px]' : 'gap-1 sm:gap-1.5'
         }`}
       >
-        {finalStageCells.map((cell) => {
+        {initialStageCells.map((cell) => {
           const isHighlighted = highlightStage !== 'ALL' && highlightStage === cell.key;
           return (
             <div
@@ -283,6 +267,42 @@ function PipelineStrip({
               <span className="mt-0.5 flex items-center justify-center">
                 {getFinalStageIcon(cell.state, compact)}
               </span>
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="w-px bg-[#CBD5E1] self-stretch my-0.5 shrink-0" aria-hidden="true" />
+
+      <div
+        className={`mon-grid-strip grid grid-cols-6 flex-[6] min-w-0 px-0.5 ${
+          compact ? 'gap-[2px]' : 'gap-[3px] sm:gap-1'
+        }`}
+      >
+        {prodSectionCells.map((cell) => {
+          const isHighlighted = highlightStage !== 'ALL' && highlightStage === cell.key;
+          return (
+            <div
+              key={cell.key}
+              title={cell.tooltip}
+              className={`mon-tile ${getTileClass(cell.state)} min-w-0 ${
+                compact
+                  ? 'py-1 px-0 rounded-[4px] min-h-[28px]'
+                  : 'py-1.5 px-0.5 rounded-[5px] min-h-[38px]'
+              } ${isHighlighted ? 'ring-2 ring-[#1D6BFF] ring-offset-1 z-10' : ''}`}
+            >
+              <div className="mon-tile-inner gap-0.5 min-w-0">
+                <span
+                  className={`mon-tile-label ${
+                    compact
+                      ? 'text-[0.42rem] sm:text-[0.48rem]'
+                      : 'text-[0.44rem] sm:text-[0.52rem] xl:text-[0.58rem]'
+                  }`}
+                >
+                  {cell.shortLabel}
+                </span>
+                {getTileIcon(cell.state, compact)}
+              </div>
             </div>
           );
         })}
@@ -343,7 +363,7 @@ export function BeiMonitoringView({
   const [typeFilter, setTypeFilter] = useState<'ALL' | 'RFP' | 'RFQ'>('ALL');
   const [stageFilter, setStageFilter] = useState<'ALL' | StageKey>('ALL');
   const [statusTab, setStatusTab] = useState<'all' | ProjectStatus>('all');
-  const [sortMode, setSortMode] = useState<'newest' | 'progress_asc' | 'progress_desc'>('newest');
+  const [sortMode, setSortMode] = useState<'due_asc' | 'newest' | 'progress_asc' | 'progress_desc'>('due_asc');
   const [layoutMode, setLayoutMode] = useState<'list' | 'kanban'>('list');
   const [detailProject, setDetailProject] = useState<ProjectRecord | null>(null);
 
@@ -373,7 +393,7 @@ export function BeiMonitoringView({
     };
   }, [workspaceId, mutationVersion, manualRefreshTick]);
 
-  // Global Stage Summary combining server totals + active queue (~39 non-closed items)
+  // Global Stage Summary combining server totals + active queue (~non-closed items)
   const stageSummary = useMemo(() => {
     const totalAll = statusCounts?.total ?? activeQueueProjects.length;
     const totalRfp =
@@ -381,7 +401,15 @@ export function BeiMonitoringView({
     const closeBdCount =
       statusCounts?.closeBreakdown ??
       activeQueueProjects.filter((p) => p.status === 'close_breakdown').length;
+    const sentToMktCount =
+      statusCounts?.sentToMkt ??
+      activeQueueProjects.filter((p) => p.status === 'sent_to_mkt').length;
     const closeTotalCount = statusCounts?.close ?? 0;
+    const waitingUpstreamRfp = activeQueueProjects.filter(
+      (p) =>
+        p.requestType === 'RFP' &&
+        (p.status === 'open' || p.status === 'in_progress' || p.status === 'close_breakdown')
+    ).length;
 
     return ALL_STAGES.map((stage) => {
       let open = 0;
@@ -393,16 +421,19 @@ export function BeiMonitoringView({
         open = activeQueueProjects.filter(
           (p) => p.status === 'open' || p.status === 'in_progress'
         ).length;
-        done = closeBdCount + closeTotalCount;
+        done = closeBdCount + sentToMktCount + closeTotalCount;
       } else if (stage.key === 'MARKETING') {
         open = closeBdCount;
-        done = closeTotalCount;
+        done = sentToMktCount + closeTotalCount;
       } else {
         const secId = stage.key as EngProdSectionId;
         open = activeQueueProjects.filter(
-          (p) => p.requestType === 'RFP' && p.engProdSections[secId]?.status !== 'close'
+          (p) =>
+            p.requestType === 'RFP' &&
+            p.status === 'sent_to_mkt' &&
+            p.engProdSections[secId]?.status !== 'close'
         ).length;
-        done = Math.max(0, totalRfp - open);
+        done = Math.max(0, totalRfp - open - waitingUpstreamRfp);
       }
       return { ...stage, open, done };
     });
@@ -427,7 +458,16 @@ export function BeiMonitoringView({
     refreshKey: mutationVersion,
   });
 
-  // Active-queue client filtering (for stageFilter !== 'ALL' and Kanban Open/Progress/Close BD columns)
+  const activeQueueMeta = useMemo<{ queue: QueueTargetKind; sectionId?: EngProdSectionId }>(() => {
+    if (stageFilter === 'BREAKDOWN') return { queue: 'breakdown' };
+    if (stageFilter === 'MARKETING') return { queue: 'marketing' };
+    if (stageFilter !== 'ALL' && stageFilter !== 'NPD') {
+      return { queue: 'production', sectionId: stageFilter };
+    }
+    return { queue: 'monitoring' };
+  }, [stageFilter]);
+
+  // Active-queue client filtering (for stageFilter !== 'ALL' and Kanban active columns)
   const activeEnrichedFiltered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return activeQueueProjects
@@ -449,11 +489,19 @@ export function BeiMonitoringView({
         return matchesSearchText(p, q);
       })
       .sort((a, b) => {
+        if (sortMode === 'due_asc') {
+          return compareProjectsByNearestDue(
+            a.project,
+            b.project,
+            activeQueueMeta.queue,
+            activeQueueMeta.sectionId
+          );
+        }
         if (sortMode === 'progress_asc') return a.progress - b.progress;
         if (sortMode === 'progress_desc') return b.progress - a.progress;
         return b.latestMs - a.latestMs;
       });
-  }, [activeQueueProjects, plantFilter, typeFilter, stageFilter, searchQuery, sortMode]);
+  }, [activeQueueProjects, plantFilter, typeFilter, stageFilter, searchQuery, sortMode, activeQueueMeta]);
 
   useEffect(() => {
     setStagePage(1);
@@ -472,13 +520,23 @@ export function BeiMonitoringView({
 
   const listItems = useMemo(() => {
     if (stageFilter !== 'ALL') return stagePagedItems;
-    return listServerPaginated.items.map((p) => ({
+    const mapped = listServerPaginated.items.map((p) => ({
       project: p,
       cells: buildPipelineCells(p),
       progress: stageProgressRatio(p),
       latestMs: getLatestUpdateMs(p),
     }));
-  }, [stageFilter, stagePagedItems, listServerPaginated.items]);
+    if (sortMode === 'due_asc') {
+      return [...mapped].sort((a, b) => {
+        const aDone = a.project.status === 'close';
+        const bDone = b.project.status === 'close';
+        if (aDone !== bDone) return aDone ? 1 : -1;
+        if (aDone && bDone) return b.latestMs - a.latestMs;
+        return compareProjectsByNearestDue(a.project, b.project, 'monitoring');
+      });
+    }
+    return mapped;
+  }, [stageFilter, stagePagedItems, listServerPaginated.items, sortMode]);
 
   // Kanban "Close Total" column: server-side paginated by request (33 items initial, +33 on click)
   const [kanbanClosedItems, setKanbanClosedItems] = useState<ProjectRecord[]>([]);
@@ -607,6 +665,7 @@ export function BeiMonitoringView({
         open: activeEnrichedFiltered.filter((x) => x.project.status === 'open').length,
         in_progress: activeEnrichedFiltered.filter((x) => x.project.status === 'in_progress').length,
         close_breakdown: activeEnrichedFiltered.filter((x) => x.project.status === 'close_breakdown').length,
+        sent_to_mkt: activeEnrichedFiltered.filter((x) => x.project.status === 'sent_to_mkt').length,
         close: 0,
       };
     }
@@ -616,6 +675,7 @@ export function BeiMonitoringView({
         open: statusCounts.open,
         in_progress: statusCounts.inProgress,
         close_breakdown: statusCounts.closeBreakdown,
+        sent_to_mkt: statusCounts.sentToMkt,
         close: statusCounts.close,
       };
     }
@@ -624,6 +684,7 @@ export function BeiMonitoringView({
       open: activeEnrichedFiltered.filter((x) => x.project.status === 'open').length,
       in_progress: activeEnrichedFiltered.filter((x) => x.project.status === 'in_progress').length,
       close_breakdown: activeEnrichedFiltered.filter((x) => x.project.status === 'close_breakdown').length,
+      sent_to_mkt: activeEnrichedFiltered.filter((x) => x.project.status === 'sent_to_mkt').length,
       close: null,
     };
   }, [stageFilter, hasCommonFilter, statusCounts, activeEnrichedFiltered]);
@@ -633,7 +694,7 @@ export function BeiMonitoringView({
       {
         key: 'open' as ProjectStatus,
         title: 'Open',
-        subtitle: 'Antrian baru / belum ada progres',
+        subtitle: 'Antrian baru masuk ENG Breakdown',
         topBarClass: 'bg-[#EA580C]',
         countClass: 'text-[#EA580C]',
         tabActive: 'bg-[#EA580C] text-white border-[#EA580C]',
@@ -644,7 +705,7 @@ export function BeiMonitoringView({
       {
         key: 'in_progress' as ProjectStatus,
         title: 'On Progress',
-        subtitle: 'Sebagian section close / BD berjalan',
+        subtitle: 'Breakdown sedang dikerjakan',
         topBarClass: 'bg-[#1D6BFF]',
         countClass: 'text-[#1D6BFF]',
         tabActive: 'bg-[#1D6BFF] text-white border-[#1D6BFF]',
@@ -654,8 +715,8 @@ export function BeiMonitoringView({
       },
       {
         key: 'close_breakdown' as ProjectStatus,
-        title: 'Close BD',
-        subtitle: 'Menunggu Sent to BEI MKT',
+        title: 'Antri PL MKT',
+        subtitle: 'Menunggu Send PL to Marketing',
         topBarClass: 'bg-[#4F46E5]',
         countClass: 'text-[#4F46E5]',
         tabActive: 'bg-[#4F46E5] text-white border-[#4F46E5]',
@@ -664,9 +725,20 @@ export function BeiMonitoringView({
         isServerPaginated: false,
       },
       {
+        key: 'sent_to_mkt' as ProjectStatus,
+        title: 'Antri Prod',
+        subtitle: 'Send PL selesai, antri 6 sec',
+        topBarClass: 'bg-cyan-600',
+        countClass: 'text-cyan-700',
+        tabActive: 'bg-cyan-600 text-white border-cyan-600',
+        tabCount: statusTabCounts.sent_to_mkt,
+        items: activeEnrichedFiltered.filter((x) => x.project.status === 'sent_to_mkt'),
+        isServerPaginated: false,
+      },
+      {
         key: 'close' as ProjectStatus,
         title: 'Close Total',
-        subtitle: 'Sent to BEI MKT selesai (33/req)',
+        subtitle: 'Selesai total (33/req)',
         topBarClass: 'bg-[#059669]',
         countClass: 'text-[#059669]',
         tabActive: 'bg-[#059669] text-white border-[#059669]',
@@ -687,7 +759,7 @@ export function BeiMonitoringView({
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <p className="font-mono-tabular text-[0.65rem] font-bold uppercase tracking-[0.2em] text-[#1D6BFF]">
-              Monitoring · Alur NPD → 6 Sec ENG Prod → Breakdown → Marketing
+              Monitoring · Alur NPD → Breakdown → Send PL to Marketing → 6 Sec ENG Prod
             </p>
             {readOnly && (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-slate-300 bg-slate-100 text-[0.62rem] font-extrabold uppercase tracking-wider text-slate-700">
@@ -767,10 +839,13 @@ export function BeiMonitoringView({
               aria-label="Urutkan Monitoring"
               value={sortMode}
               onChange={(e) =>
-                setSortMode(e.target.value as 'newest' | 'progress_asc' | 'progress_desc')
+                setSortMode(
+                  e.target.value as 'due_asc' | 'newest' | 'progress_asc' | 'progress_desc'
+                )
               }
               className="h-9 px-2.5 text-xs font-semibold text-[#0B162C] bg-white border border-[#D8E2F0] rounded-lg focus:outline-none focus:border-[#1D6BFF] cursor-pointer"
             >
+              <option value="due_asc">Urut: Deadline Terdekat</option>
               <option value="newest">Urut: Update Terbaru</option>
               <option value="progress_asc">Urut: Status Open Dulu</option>
               <option value="progress_desc">Urut: Status Close Dulu</option>
@@ -826,7 +901,7 @@ export function BeiMonitoringView({
         </div>
       </div>
 
-      {/* Live Queue by Section Strip (NPD -> 6 ENG Prod -> Breakdown -> Marketing) */}
+      {/* Live Queue by Section Strip (NPD -> Breakdown -> Send PL to Marketing -> 6 ENG Prod) */}
       <div className="grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-9 gap-2">
         {stageSummary.map((s) => {
           const clickable = s.key !== 'NPD';
@@ -1022,71 +1097,92 @@ export function BeiMonitoringView({
                     Belum ada project di antrian ini
                   </p>
                   <p className="text-xs text-[#64748B]">
-                    Project yang diinput dari NPD akan tampil otomatis di sini lengkap dengan progres setiap section hingga ENG Marketing.
+                    Project yang diinput dari NPD akan tampil otomatis di sini mengikuti alur ENG Breakdown → Send PL to Marketing → ENG Production.
                   </p>
                 </div>
               ) : (
-                listItems.map(({ project: p, cells, latestMs }) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => setDetailProject(p)}
-                    className="w-full text-left px-4 xl:px-5 py-3 hover:bg-[#F4F8FF] transition-colors cursor-pointer grid grid-cols-1 lg:grid-cols-[minmax(130px,1.25fr)_minmax(140px,1.35fr)_minmax(0,4.8fr)_108px_84px] gap-2.5 lg:gap-3 items-center"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="font-mono-tabular text-[0.68rem] font-extrabold text-[#1D6BFF] bg-[#EFF6FF] border border-[#BFDBFE] px-1.5 py-0.5 rounded leading-none shrink-0">
-                          #{p.no}
-                        </span>
-                        <span className="text-[0.62rem] font-bold text-[#3B4B68] bg-[#F8FAFD] border border-[#D8E2F0] px-1.5 py-0.5 rounded leading-none shrink-0">
-                          {p.plant}
-                        </span>
-                        <span
-                          className={`text-[0.62rem] font-extrabold px-1.5 py-0.5 rounded leading-none shrink-0 border ${
-                            p.requestType === 'RFP'
-                              ? 'bg-orange-50 text-orange-700 border-orange-200'
-                              : 'bg-slate-100 text-slate-700 border-slate-200'
-                          }`}
-                        >
-                          {p.requestType}
-                        </span>
+                listItems.map(({ project: p, cells, latestMs }) => {
+                  const target = getTargetDateForQueue(
+                    p,
+                    activeQueueMeta.queue,
+                    activeQueueMeta.sectionId
+                  );
+                  const due = evaluateDueStatus(target.iso, p.status === 'close');
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => setDetailProject(p)}
+                      className={`w-full text-left px-4 xl:px-5 py-3 transition-colors cursor-pointer grid grid-cols-1 lg:grid-cols-[minmax(130px,1.25fr)_minmax(140px,1.35fr)_minmax(0,4.8fr)_108px_84px] gap-2.5 lg:gap-3 items-center ${
+                        due.rowClass || 'hover:bg-[#F4F8FF]'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-mono-tabular text-[0.68rem] font-extrabold text-[#1D6BFF] bg-[#EFF6FF] border border-[#BFDBFE] px-1.5 py-0.5 rounded leading-none shrink-0">
+                            #{p.no}
+                          </span>
+                          <span className="text-[0.62rem] font-bold text-[#3B4B68] bg-[#F8FAFD] border border-[#D8E2F0] px-1.5 py-0.5 rounded leading-none shrink-0">
+                            {p.plant}
+                          </span>
+                          <span
+                            className={`text-[0.62rem] font-extrabold px-1.5 py-0.5 rounded leading-none shrink-0 border ${
+                              p.requestType === 'RFP'
+                                ? 'bg-orange-50 text-orange-700 border-orange-200'
+                                : 'bg-slate-100 text-slate-700 border-slate-200'
+                            }`}
+                          >
+                            {p.requestType}
+                          </span>
+                        </div>
+                        <div className="font-mono-tabular text-[0.8125rem] font-extrabold text-[#0B162C] truncate mt-1">
+                          {p.newAssy}
+                        </div>
                       </div>
-                      <div className="font-mono-tabular text-[0.8125rem] font-extrabold text-[#0B162C] truncate mt-1">
-                        {p.newAssy}
-                      </div>
-                    </div>
 
-                    <div className="min-w-0 space-y-0.5">
-                      <div className="text-[0.8125rem] font-bold text-[#0B162C] truncate">
-                        {p.customer}
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="text-[0.8125rem] font-bold text-[#0B162C] truncate">
+                          {p.customer}
+                        </div>
+                        <div className="text-xs text-[#64748B] truncate">
+                          {p.model || '—'} • <span className="font-mono-tabular">{p.cct || '—'} CCT</span>
+                          {p.pic ? ` • ${p.pic}` : ''}
+                        </div>
                       </div>
-                      <div className="text-xs text-[#64748B] truncate">
-                        {p.model || '—'} • <span className="font-mono-tabular">{p.cct || '—'} CCT</span>
-                        {p.pic ? ` • ${p.pic}` : ''}
+
+                      <div className="min-w-0 w-full py-0.5">
+                        <PipelineStrip cells={cells} highlightStage={stageFilter} />
                       </div>
-                    </div>
 
-                    <div className="min-w-0 w-full py-0.5">
-                      <PipelineStrip cells={cells} highlightStage={stageFilter} />
-                    </div>
-
-                    <div className="flex items-center justify-between lg:justify-center gap-2">
-                      <ProjectStatusBadge status={p.status} compact />
-                      <span className="lg:hidden font-mono-tabular text-[0.68rem] text-[#64748B]">
-                        {formatDateTimeId(latestMs)}
-                      </span>
-                    </div>
-
-                    <div className="hidden lg:block text-right font-mono-tabular text-[0.68rem] text-[#64748B] whitespace-nowrap">
-                      <div>{formatDateShort(p.orderDate)}</div>
-                      <div className="text-[0.62rem] opacity-80">
-                        {p.requestType === 'RFP'
-                          ? `${countClosedSections(p.engProdSections)}/6 Sec`
-                          : 'Bypass Prod'}
+                      <div className="flex flex-col items-start lg:items-center gap-1">
+                        <div className="flex items-center justify-between lg:justify-center gap-2 w-full">
+                          <ProjectStatusBadge status={p.status} compact />
+                          <span className="lg:hidden font-mono-tabular text-[0.68rem] text-[#64748B]">
+                            {formatDateTimeId(latestMs)}
+                          </span>
+                        </div>
+                        {due.badgeText && (
+                          <span
+                            className={`text-[0.58rem] font-extrabold px-1.5 py-0.5 rounded border whitespace-nowrap ${due.badgeClass}`}
+                          >
+                            {due.badgeText}
+                          </span>
+                        )}
                       </div>
-                    </div>
-                  </button>
-                ))
+
+                      <div className="hidden lg:block text-right font-mono-tabular text-[0.68rem] whitespace-nowrap">
+                        <div className={due.dateTextClass}>
+                          {target.iso ? formatDateShort(target.iso) : formatDateShort(p.orderDate)}
+                        </div>
+                        <div className="text-[0.62rem] text-[#64748B] opacity-85">
+                          {p.requestType === 'RFP'
+                            ? `${countClosedSections(p.engProdSections)}/6 Sec`
+                            : 'RFQ'}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })
               )}
             </div>
 
@@ -1135,8 +1231,8 @@ export function BeiMonitoringView({
           </div>
         </section>
       ) : (
-        /* 4-Column Kanban Board View */
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 items-stretch">
+        /* 5-Column Kanban Board View */
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3.5 items-stretch">
           {columns.map((col, idx) => {
             const visibleCards = col.isServerPaginated
               ? col.items
@@ -1177,56 +1273,79 @@ export function BeiMonitoringView({
                   ) : visibleCards.length === 0 ? (
                     <div className="py-10 text-center text-xs text-[#64748B]">Kosong</div>
                   ) : (
-                    visibleCards.map(({ project: p, cells }) => (
-                      <article
-                        key={p.id}
-                        role="button"
-                        tabIndex={0}
-                        onClick={() => setDetailProject(p)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            setDetailProject(p);
-                          }
-                        }}
-                        className="rounded-lg border border-[#D8E2F0] bg-white hover:border-[#1D6BFF]/45 hover:bg-[#F8FAFD] transition-colors cursor-pointer p-3 space-y-2"
-                      >
-                        <div className="flex items-center justify-between gap-2 text-xs">
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            <span className="font-mono-tabular text-[0.62rem] font-extrabold text-[#1D6BFF] bg-[#EFF6FF] border border-[#BFDBFE] px-1.5 py-0.5 rounded leading-none shrink-0">
-                              #{p.no}
-                            </span>
-                            <span className="font-mono-tabular font-extrabold text-[#0B162C] truncate">
-                              {p.newAssy}
+                    visibleCards.map(({ project: p, cells }) => {
+                      const target = getTargetDateForQueue(
+                        p,
+                        activeQueueMeta.queue,
+                        activeQueueMeta.sectionId
+                      );
+                      const due = evaluateDueStatus(target.iso, p.status === 'close');
+                      return (
+                        <article
+                          key={p.id}
+                          role="button"
+                          tabIndex={0}
+                          onClick={() => setDetailProject(p)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              setDetailProject(p);
+                            }
+                          }}
+                          className={`rounded-lg border transition-colors cursor-pointer p-3 space-y-2 ${
+                            due.status === 'overdue'
+                              ? 'border-rose-200 border-l-4 border-l-rose-500 bg-rose-50/70 hover:bg-rose-50'
+                              : due.status === 'today'
+                                ? 'border-amber-200 border-l-4 border-l-amber-500 bg-amber-50/60 hover:bg-amber-50'
+                                : 'border-[#D8E2F0] bg-white hover:border-[#1D6BFF]/45 hover:bg-[#F8FAFD]'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="font-mono-tabular text-[0.62rem] font-extrabold text-[#1D6BFF] bg-[#EFF6FF] border border-[#BFDBFE] px-1.5 py-0.5 rounded leading-none shrink-0">
+                                #{p.no}
+                              </span>
+                              <span className="font-mono-tabular font-extrabold text-[#0B162C] truncate">
+                                {p.newAssy}
+                              </span>
+                            </div>
+                            <span
+                              className={`text-[0.6rem] font-extrabold px-1.5 py-0.5 rounded border shrink-0 ${
+                                p.requestType === 'RFP'
+                                  ? 'bg-orange-50 text-orange-700 border-orange-200'
+                                  : 'bg-slate-100 text-slate-700 border-slate-200'
+                              }`}
+                            >
+                              {p.requestType}
                             </span>
                           </div>
-                          <span
-                            className={`text-[0.6rem] font-extrabold px-1.5 py-0.5 rounded border shrink-0 ${
-                              p.requestType === 'RFP'
-                                ? 'bg-orange-50 text-orange-700 border-orange-200'
-                                : 'bg-slate-100 text-slate-700 border-slate-200'
-                            }`}
-                          >
-                            {p.requestType}
-                          </span>
-                        </div>
 
-                        <div className="text-[0.72rem] text-[#3B4B68] truncate">
-                          <strong>{p.customer}</strong> • {p.model || '—'}
-                        </div>
+                          <div className="text-[0.72rem] text-[#3B4B68] truncate">
+                            <strong>{p.customer}</strong> • {p.model || '—'}
+                          </div>
 
-                        <div className="min-w-0 w-full pb-0.5">
-                          <PipelineStrip cells={cells} compact highlightStage={stageFilter} />
-                        </div>
+                          <div className="min-w-0 w-full pb-0.5">
+                            <PipelineStrip cells={cells} compact highlightStage={stageFilter} />
+                          </div>
 
-                        <div className="pt-1.5 border-t border-[#E6EDF7] flex items-center justify-between gap-2">
-                          <span className="text-[0.64rem] font-mono-tabular text-[#64748B]">
-                            {p.plant} • {formatDateShort(p.orderDate)}
-                          </span>
-                          <ProjectStatusBadge status={p.status} compact />
-                        </div>
-                      </article>
-                    ))
+                          <div className="pt-1.5 border-t border-[#E6EDF7] flex items-center justify-between gap-1.5 flex-wrap">
+                            <span className={`text-[0.64rem] font-mono-tabular ${due.dateTextClass}`}>
+                              {p.plant} • {target.iso ? formatDateShort(target.iso) : formatDateShort(p.orderDate)}
+                            </span>
+                            <div className="flex items-center gap-1">
+                              {due.badgeText && (
+                                <span
+                                  className={`text-[0.56rem] font-extrabold px-1 py-0.5 rounded border whitespace-nowrap ${due.badgeClass}`}
+                                >
+                                  {due.badgeText}
+                                </span>
+                              )}
+                              <ProjectStatusBadge status={p.status} compact />
+                            </div>
+                          </div>
+                        </article>
+                      );
+                    })
                   )}
 
                   {col.isServerPaginated && kanbanClosedHasMore && (

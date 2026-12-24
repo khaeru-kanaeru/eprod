@@ -38,18 +38,18 @@ const WORKFLOW_STEPS = [
   },
   {
     step: '02',
-    title: 'ENG Production',
-    detail: 'Validasi 6 section produksi khusus status RFP',
+    title: 'ENG Breakdown',
+    detail: 'Filter antrian, atur Start Plan BD & 6 section',
   },
   {
     step: '03',
-    title: 'ENG Breakdown',
-    detail: 'Penjadwalan Start Plan & Close Breakdown',
+    title: 'Send PL to Marketing',
+    detail: 'Kirim PL (RFP lanjut Prod, RFQ Close Total)',
   },
   {
     step: '04',
-    title: 'ENG Marketing',
-    detail: 'Konfirmasi pengiriman final ke BEI Marketing',
+    title: 'ENG Production',
+    detail: 'Eksekusi 6 section produksi khusus status RFP',
   },
 ] as const;
 
@@ -312,7 +312,7 @@ export function PortalGate({
                   Kendali Antrian &amp; Progress Drawing Terpadu
                 </h1>
                 <p className="text-sm sm:text-[0.95rem] text-[#3B4B68] leading-relaxed">
-                  Platform terstruktur mulai dari input project NPD, validasi 6 section ENG Production khusus status RFP, penjadwalan ENG Breakdown, hingga pengiriman akhir ke ENG Marketing.
+                  Platform antrian berurutan mulai dari input project NPD, filter &amp; penjadwalan ENG Breakdown, pengiriman Send PL to Marketing, hingga penyelesaian 6 section ENG Production untuk status RFP.
                 </p>
               </div>
 

@@ -183,8 +183,8 @@ export function NpdPortal({
       await createBeiProject(session, input);
       onToast(
         input.requestType === 'RFP'
-          ? 'Project RFP ditambahkan ke antrian ENG Production (6 section OPEN).'
-          : 'Project RFQ ditambahkan langsung ke antrian ENG Breakdown.',
+          ? 'Project RFP masuk antrian ENG Breakdown (lanjut Send PL to Marketing → 6 section ENG Prod).'
+          : 'Project RFQ masuk antrian ENG Breakdown (lanjut Send PL to Marketing → Close Total).',
         'success'
       );
     }
@@ -286,7 +286,7 @@ export function NpdPortal({
             Portal NPD — Antrian Input Project
           </h1>
           <p className="text-xs text-[#64748B] mt-0.5">
-            Input detail project &amp; jadwal request drawing. Item RFP otomatis membuka 6 section ENG Production.
+            Input detail project &amp; jadwal request drawing. Project baru masuk antrian ENG Breakdown → Send PL to Marketing → ENG Production (khusus RFP).
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -397,7 +397,8 @@ export function NpdPortal({
           <option value="ALL">Semua Status</option>
           <option value="open">OPEN</option>
           <option value="in_progress">IN PROGRESS</option>
-          <option value="close_breakdown">CLOSE BREAKDOWN</option>
+          <option value="close_breakdown">ANTRI PL MKT</option>
+          <option value="sent_to_mkt">SEND PL DONE (ANTRI PROD)</option>
           <option value="close">CLOSE TOTAL</option>
         </select>
       </div>

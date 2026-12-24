@@ -55,7 +55,6 @@ import {
 import {
   allEngProdSectionsClosed,
   buildAccountNamesWithDefaults,
-  countClosedSections,
   createInitialSectionsMap,
   DEFAULT_ACCOUNT_NAMES,
   DEFAULT_PINS,
@@ -103,6 +102,8 @@ export function serializeSectionsForDb(
       closedBy: typeof entry?.closedBy === 'string' ? entry.closedBy : '',
       closedAtMs: typeof entry?.closedAtMs === 'number' ? entry.closedAtMs : null,
       updatedAtMs: typeof entry?.updatedAtMs === 'number' ? entry.updatedAtMs : null,
+      startPlanDate:
+        typeof entry?.startPlanDate === 'string' ? entry.startPlanDate.trim().slice(0, 40) : '',
     };
   });
   return out;
@@ -124,6 +125,8 @@ export function normalizeSectionsMap(raw: unknown): EngProdSectionsMap {
         closedBy: typeof entry.closedBy === 'string' ? entry.closedBy : '',
         closedAtMs: typeof entry.closedAtMs === 'number' ? entry.closedAtMs : null,
         updatedAtMs: typeof entry.updatedAtMs === 'number' ? entry.updatedAtMs : null,
+        startPlanDate:
+          typeof entry.startPlanDate === 'string' ? entry.startPlanDate.trim().slice(0, 40) : '',
       };
     }
   });
@@ -154,6 +157,7 @@ function mapDocToProject(id: string, data: Record<string, unknown>): ProjectReco
     totalPo: typeof data.totalPo === 'number' ? data.totalPo : 0,
     status:
       data.status === 'close' ||
+      data.status === 'sent_to_mkt' ||
       data.status === 'close_breakdown' ||
       data.status === 'in_progress'
         ? data.status
@@ -1201,6 +1205,7 @@ export interface WorkspaceStatusCounts {
   open: number;
   inProgress: number;
   closeBreakdown: number;
+  sentToMkt: number;
   close: number;
   rfp: number;
   rfq: number;
@@ -1423,6 +1428,7 @@ export async function fetchWorkspaceStatusCounts(
         let open: number;
         let inProgress: number;
         let closeBreakdown: number;
+        let sentToMkt: number;
         let close: number;
         let rfp: number;
         let deleted: number;
@@ -1431,6 +1437,7 @@ export async function fetchWorkspaceStatusCounts(
           open = activeSource.filter((p) => p.status === 'open').length;
           inProgress = activeSource.filter((p) => p.status === 'in_progress').length;
           closeBreakdown = activeSource.filter((p) => p.status === 'close_breakdown').length;
+          sentToMkt = activeSource.filter((p) => p.status === 'sent_to_mkt').length;
 
           const [closeSnap, rfpSnap, deletedSnap] = await Promise.all([
             getCountFromServer(
@@ -1457,8 +1464,7 @@ export async function fetchWorkspaceStatusCounts(
           rfp = rfpSnap.data().count;
           deleted = deletedSnap.data().count;
         } else {
-          // Derive total = open + inProgress + closeBreakdown + close, and rfq = total - rfp (6 queries instead of 8)
-          const [openSnap, inProgressSnap, closeBdSnap, closeSnap, rfpSnap, deletedSnap] =
+          const [openSnap, inProgressSnap, closeBdSnap, sentToMktSnap, closeSnap, rfpSnap, deletedSnap] =
             await Promise.all([
               getCountFromServer(
                 query(
@@ -1489,6 +1495,14 @@ export async function fetchWorkspaceStatusCounts(
                   colRef,
                   where('workspaceId', '==', workspaceId),
                   where('isDeleted', '==', false),
+                  where('status', '==', 'sent_to_mkt')
+                )
+              ),
+              getCountFromServer(
+                query(
+                  colRef,
+                  where('workspaceId', '==', workspaceId),
+                  where('isDeleted', '==', false),
                   where('status', '==', 'close')
                 )
               ),
@@ -1508,18 +1522,20 @@ export async function fetchWorkspaceStatusCounts(
           open = openSnap.data().count;
           inProgress = inProgressSnap.data().count;
           closeBreakdown = closeBdSnap.data().count;
+          sentToMkt = sentToMktSnap.data().count;
           close = closeSnap.data().count;
           rfp = rfpSnap.data().count;
           deleted = deletedSnap.data().count;
         }
 
-        const total = open + inProgress + closeBreakdown + close;
+        const total = open + inProgress + closeBreakdown + sentToMkt + close;
         const rfq = Math.max(0, total - rfp);
         const result: WorkspaceStatusCounts = {
           total,
           open,
           inProgress,
           closeBreakdown,
+          sentToMkt,
           close,
           rfp,
           rfq,
@@ -1562,6 +1578,8 @@ function deriveCountFromStatusCounts(
         return counts.inProgress;
       case 'close_breakdown':
         return counts.closeBreakdown;
+      case 'sent_to_mkt':
+        return counts.sentToMkt;
       case 'close':
         return counts.close;
       default:
@@ -1574,6 +1592,7 @@ function deriveCountFromStatusCounts(
       if (st === 'open') sum += counts.open;
       else if (st === 'in_progress') sum += counts.inProgress;
       else if (st === 'close_breakdown') sum += counts.closeBreakdown;
+      else if (st === 'sent_to_mkt') sum += counts.sentToMkt;
       else if (st === 'close') sum += counts.close;
       else return null;
     }
@@ -1731,7 +1750,7 @@ export async function fetchProjectsServerPage(
 }
 
 /**
- * Fetches ONLY non-closed active queue projects (`open`, `in_progress`, `close_breakdown`)
+ * Fetches ONLY non-closed active queue projects (`open`, `in_progress`, `close_breakdown`, `sent_to_mkt`)
  * bounded by limit(maxItems). Uses persistent cache + in-flight dedup so F5 refreshes
  * within the cooldown window cost 0 Firestore reads.
  */
@@ -1756,7 +1775,7 @@ export async function fetchActiveQueueProjects(
           colRef,
           where('workspaceId', '==', workspaceId),
           where('isDeleted', '==', false),
-          where('status', 'in', ['open', 'in_progress', 'close_breakdown']),
+          where('status', 'in', ['open', 'in_progress', 'close_breakdown', 'sent_to_mkt']),
           orderBy('reportedAtMs', 'desc'),
           limit(maxItems)
         )
@@ -1782,7 +1801,7 @@ export function subscribeActiveQueueProjects(
     collection(db, WORKSPACE_COLLECTION, workspaceId, 'projects'),
     where('workspaceId', '==', workspaceId),
     where('isDeleted', '==', false),
-    where('status', 'in', ['open', 'in_progress', 'close_breakdown']),
+    where('status', 'in', ['open', 'in_progress', 'close_breakdown', 'sent_to_mkt']),
     orderBy('reportedAtMs', 'desc'),
     limit(maxItems)
   );
@@ -2377,6 +2396,24 @@ export async function fetchProjectPhoto(
   });
 }
 
+function mergeSectionStartPlans(
+  existing: EngProdSectionsMap,
+  plans?: Partial<Record<EngProdSectionId, string>>
+): EngProdSectionsMap {
+  if (!plans) return existing;
+  const next: EngProdSectionsMap = { ...existing };
+  ENG_PROD_SECTIONS.forEach((sec) => {
+    if (sec in plans) {
+      const prev = existing[sec];
+      next[sec] = {
+        ...prev,
+        startPlanDate: (plans[sec] || '').trim().slice(0, 40),
+      };
+    }
+  });
+  return next;
+}
+
 export async function closeEngProdSection(
   session: BeiSession,
   project: ProjectRecord,
@@ -2385,7 +2422,15 @@ export async function closeEngProdSection(
   photoIds: string[],
   closedByName: string
 ): Promise<void> {
+  if (project.requestType !== 'RFP') {
+    throw new Error('Hanya item berstatus RFP yang diproses oleh ENG Production.');
+  }
+  if (project.status !== 'sent_to_mkt') {
+    throw new Error('Item belum selesai Send PL to Marketing, belum masuk antrian ENG Production.');
+  }
+
   const path = `${WORKSPACE_COLLECTION}/${session.workspaceId}/projects/${project.id}`;
+  const prev = project.engProdSections[sectionId];
   const now = Date.now();
   const nextSections: EngProdSectionsMap = {
     ...project.engProdSections,
@@ -2396,9 +2441,12 @@ export async function closeEngProdSection(
       closedBy: (closedByName.trim() || sectionId).slice(0, 80),
       closedAtMs: now,
       updatedAtMs: now,
+      startPlanDate: prev?.startPlanDate || '',
     },
   };
-  const nextStatus = countClosedSections(nextSections) > 0 ? 'in_progress' : 'open';
+  const nextStatus: ProjectStatus = allEngProdSectionsClosed(nextSections)
+    ? 'close'
+    : 'sent_to_mkt';
 
   try {
     await updateDoc(doc(db, WORKSPACE_COLLECTION, session.workspaceId, 'projects', project.id), {
@@ -2420,6 +2468,10 @@ export async function updateEngProdSectionRemarks(
   remarks: string,
   photoIds: string[]
 ): Promise<void> {
+  if (project.status !== 'sent_to_mkt') {
+    throw new Error('Hanya item yang sedang berjalan di ENG Production yang dapat diperbarui remarks-nya.');
+  }
+
   const path = `${WORKSPACE_COLLECTION}/${session.workspaceId}/projects/${project.id}`;
   const prev = project.engProdSections[sectionId];
   const now = Date.now();
@@ -2430,6 +2482,7 @@ export async function updateEngProdSectionRemarks(
       remarks: remarks.trim().slice(0, 1500),
       photoIds: photoIds.slice(0, 5),
       updatedAtMs: now,
+      startPlanDate: prev?.startPlanDate || '',
     },
   };
 
@@ -2451,12 +2504,12 @@ export async function saveBreakdownProgress(
   input: BreakdownInput
 ): Promise<void> {
   const path = `${WORKSPACE_COLLECTION}/${session.workspaceId}/projects/${project.id}`;
-  const nextStatus =
-    project.status === 'close_breakdown'
-      ? 'close_breakdown'
-      : input.bdStartAct.trim()
-        ? 'in_progress'
-        : project.status;
+  const keepStatus = project.status === 'close_breakdown' || project.status === 'sent_to_mkt';
+  const nextStatus: ProjectStatus = keepStatus
+    ? project.status
+    : input.bdStartAct.trim()
+      ? 'in_progress'
+      : project.status;
 
   const payload: Record<string, unknown> = {
     bdStartPlan: input.bdStartPlan.trim(),
@@ -2469,7 +2522,13 @@ export async function saveBreakdownProgress(
     updatedAt: serverTimestamp(),
   };
 
-  if (project.status !== 'close_breakdown') {
+  if (input.sectionStartPlans && project.requestType === 'RFP') {
+    payload.engProdSections = serializeSectionsForDb(
+      mergeSectionStartPlans(project.engProdSections, input.sectionStartPlans)
+    );
+  }
+
+  if (!keepStatus) {
     payload.status = nextStatus;
   }
 
@@ -2487,28 +2546,32 @@ export async function closeBreakdownProject(
   input: BreakdownInput,
   closedByName: string
 ): Promise<void> {
-  if (project.requestType === 'RFP' && !allEngProdSectionsClosed(project.engProdSections)) {
-    throw new Error('Semua 6 section ENG Production harus CLOSE terlebih dahulu untuk item RFP.');
-  }
-
   const path = `${WORKSPACE_COLLECTION}/${session.workspaceId}/projects/${project.id}`;
   const now = Date.now();
   const finishAct = input.bdFinishAct.trim() || todayIso();
 
+  const payload: Record<string, unknown> = {
+    bdStartPlan: input.bdStartPlan.trim(),
+    bdStartAct: input.bdStartAct.trim() || todayIso(),
+    bdFinishPlan: input.bdFinishPlan.trim(),
+    bdFinishAct: finishAct,
+    engComment: input.engComment.trim().slice(0, 1500),
+    beeComment: input.beeComment.trim().slice(0, 1500),
+    breakdownClosedBy: (closedByName.trim() || 'ENG Breakdown').slice(0, 80),
+    breakdownClosedAtMs: now,
+    status: 'close_breakdown',
+    actorCode: session.code,
+    updatedAt: serverTimestamp(),
+  };
+
+  if (input.sectionStartPlans && project.requestType === 'RFP') {
+    payload.engProdSections = serializeSectionsForDb(
+      mergeSectionStartPlans(project.engProdSections, input.sectionStartPlans)
+    );
+  }
+
   try {
-    await updateDoc(doc(db, WORKSPACE_COLLECTION, session.workspaceId, 'projects', project.id), {
-      bdStartPlan: input.bdStartPlan.trim(),
-      bdStartAct: input.bdStartAct.trim() || todayIso(),
-      bdFinishPlan: input.bdFinishPlan.trim(),
-      bdFinishAct: finishAct,
-      engComment: input.engComment.trim().slice(0, 1500),
-      beeComment: input.beeComment.trim().slice(0, 1500),
-      breakdownClosedBy: (closedByName.trim() || 'ENG Breakdown').slice(0, 80),
-      breakdownClosedAtMs: now,
-      status: 'close_breakdown',
-      actorCode: session.code,
-      updatedAt: serverTimestamp(),
-    });
+    await updateDoc(doc(db, WORKSPACE_COLLECTION, session.workspaceId, 'projects', project.id), payload);
     invalidateProjectsQueryCache(session.workspaceId);
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
@@ -2522,17 +2585,18 @@ export async function closeMarketingProject(
   closedByName: string
 ): Promise<void> {
   if (project.status !== 'close_breakdown') {
-    throw new Error('Hanya item dengan status CLOSE BREAKDOWN yang dapat dikirim ke BEI MKT.');
+    throw new Error('Hanya item dengan status CLOSE BREAKDOWN yang dapat diproses Send PL to Marketing.');
   }
 
   const path = `${WORKSPACE_COLLECTION}/${session.workspaceId}/projects/${project.id}`;
   const now = Date.now();
+  const nextStatus: ProjectStatus = project.requestType === 'RFQ' ? 'close' : 'sent_to_mkt';
   try {
     await updateDoc(doc(db, WORKSPACE_COLLECTION, session.workspaceId, 'projects', project.id), {
-      status: 'close',
+      status: nextStatus,
       sentToMktDate: todayIso(),
       sentToMktAtMs: now,
-      mktClosedBy: (closedByName.trim() || 'ENG Marketing').slice(0, 80),
+      mktClosedBy: (closedByName.trim() || 'Send PL to Marketing').slice(0, 80),
       mktComment: mktComment.trim().slice(0, 1500),
       actorCode: session.code,
       updatedAt: serverTimestamp(),

@@ -8,8 +8,10 @@ import {
 } from '../types/bei';
 import {
   countClosedSections,
+  evaluateDueStatus,
   formatDateShort,
   formatDateTimeId,
+  parseDateFlexible,
 } from '../utils/bei';
 import { fetchProjectPhoto } from '../services/beiFirestoreService';
 import { ProjectStatusBadge } from './ProjectStatusBadge';
@@ -165,106 +167,11 @@ export function ProjectDetailDrawer({
             </div>
           </section>
 
-          {/* ENG Production 6 Sections */}
-          <section className="glass-card rounded-xl p-4 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-orange-600">
-                <Layers className="w-4 h-4" />
-                Progress 6 Section ENG Production
-              </div>
-              <span className="text-xs font-bold font-mono-tabular text-[#3B4B68]">
-                {project.requestType === 'RFP' ? `${closedCount}/6 CLOSE` : 'Lewati (RFQ)'}
-              </span>
-            </div>
-
-            {project.requestType !== 'RFP' ? (
-              <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-600">
-                Item berstatus <strong>RFQ</strong> tidak masuk antrian ENG Production dan langsung diteruskan ke ENG Breakdown.
-              </div>
-            ) : (
-              <div className="space-y-2.5">
-                {ENG_PROD_SECTIONS.map((sec) => {
-                  const entry = project.engProdSections[sec];
-                  const isClosed = entry.status === 'close';
-                  return (
-                    <div
-                      key={sec}
-                      className={`p-3 rounded-xl border ${
-                        isClosed
-                          ? 'bg-emerald-50/50 border-emerald-200'
-                          : 'bg-orange-50/30 border-orange-200'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 font-bold text-xs text-[#0B162C]">
-                          {isClosed ? (
-                            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                          ) : (
-                            <Clock className="w-4 h-4 text-orange-500" />
-                          )}
-                          <span>{sec}</span>
-                        </div>
-                        <span
-                          className={`px-2 py-0.5 rounded text-[0.64rem] font-extrabold ${
-                            isClosed
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : 'bg-orange-100 text-orange-800'
-                          }`}
-                        >
-                          {isClosed ? 'CLOSE' : 'OPEN'}
-                        </span>
-                      </div>
-                      {isClosed && (
-                        <div className="mt-1.5 text-[0.68rem] text-[#3B4B68] flex flex-wrap gap-x-3 gap-y-0.5">
-                          <span>Oleh: <strong>{entry.closedBy || sec}</strong></span>
-                          <span>Waktu: <strong>{formatDateTimeId(entry.closedAtMs)}</strong></span>
-                        </div>
-                      )}
-                      {entry.remarks && (
-                        <p className="mt-2 text-xs text-[#0B162C] bg-white/80 rounded-lg border border-[#E6EDF7] p-2 whitespace-pre-wrap">
-                          {entry.remarks}
-                        </p>
-                      )}
-                      {entry.photoIds.length > 0 && (
-                        <div className="mt-2 flex flex-wrap gap-2">
-                          {entry.photoIds.map((pid) => {
-                            const photo = photoMap[pid];
-                            return photo ? (
-                              <img
-                                key={pid}
-                                src={photo.dataUrl}
-                                alt={photo.caption || sec}
-                                onClick={() =>
-                                  onOpenLightbox({
-                                    src: photo.dataUrl,
-                                    caption: `${sec} — ${project.newAssy}`,
-                                  })
-                                }
-                                className="w-20 h-14 object-cover rounded-lg border border-[#D8E2F0] cursor-zoom-in hover:opacity-90"
-                              />
-                            ) : (
-                              <div
-                                key={pid}
-                                className="w-20 h-14 rounded-lg border border-[#D8E2F0] bg-[#EEF3FA] flex items-center justify-center text-[#64748B]"
-                              >
-                                <ImageIcon className="w-4 h-4" />
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-
-          {/* Breakdown & Marketing Timeline */}
+          {/* Breakdown & Send PL to Marketing Timeline */}
           <section className="glass-card rounded-xl p-4 space-y-3">
             <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-indigo-600">
               <Calendar className="w-4 h-4" />
-              Proses Breakdown & Sent to BEI MKT
+              Tahap 2 &amp; 3: ENG Breakdown &amp; Send PL to Marketing
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
               {[
@@ -311,7 +218,7 @@ export function ProjectDetailDrawer({
               </div>
               <div className="p-3 rounded-lg bg-emerald-50/50 border border-emerald-200">
                 <div className="text-[0.64rem] font-extrabold uppercase text-emerald-700 flex items-center gap-1">
-                  <Send className="w-3 h-3" /> Sent to BEI MKT (Close Total)
+                  <Send className="w-3 h-3" /> Send PL to Marketing
                 </div>
                 <div className="font-bold text-[#0B162C] mt-0.5">
                   {project.sentToMktAtMs ? formatDateTimeId(project.sentToMktAtMs) : 'Belum Dikirim'}
@@ -324,6 +231,122 @@ export function ProjectDetailDrawer({
                 )}
               </div>
             </div>
+          </section>
+
+          {/* ENG Production 6 Sections */}
+          <section className="glass-card rounded-xl p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-orange-600">
+                <Layers className="w-4 h-4" />
+                Tahap 4: Progress 6 Section ENG Production
+              </div>
+              <span className="text-xs font-bold font-mono-tabular text-[#3B4B68]">
+                {project.requestType === 'RFP' ? `${closedCount}/6 CLOSE` : 'Lewati (RFQ)'}
+              </span>
+            </div>
+
+            {project.requestType !== 'RFP' ? (
+              <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-600">
+                Item berstatus <strong>RFQ</strong> tidak masuk antrian ENG Production dan selesai (<strong>CLOSE TOTAL</strong>) setelah <strong>Send PL to Marketing</strong>.
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {project.status !== 'sent_to_mkt' && project.status !== 'close' && (
+                  <div className="p-2.5 rounded-lg bg-cyan-50/70 border border-cyan-200 text-[0.72rem] text-cyan-900">
+                    Menunggu tahap <strong>ENG Breakdown</strong> &amp; <strong>Send PL to Marketing</strong> selesai sebelum masuk antrian kerja ENG Production.
+                  </div>
+                )}
+                {ENG_PROD_SECTIONS.map((sec) => {
+                  const entry = project.engProdSections[sec];
+                  const isClosed = entry.status === 'close';
+                  const planIso = parseDateFlexible(entry.startPlanDate) || '';
+                  const due = evaluateDueStatus(planIso, isClosed || project.status !== 'sent_to_mkt');
+                  return (
+                    <div
+                      key={sec}
+                      className={`p-3 rounded-xl border ${
+                        isClosed
+                          ? 'bg-emerald-50/50 border-emerald-200'
+                          : due.status === 'overdue'
+                            ? 'bg-rose-50/60 border-rose-300'
+                            : 'bg-orange-50/30 border-orange-200'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 font-bold text-xs text-[#0B162C]">
+                          {isClosed ? (
+                            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                          ) : (
+                            <Clock className="w-4 h-4 text-orange-500" />
+                          )}
+                          <span>{sec}</span>
+                          {planIso && (
+                            <span className={`font-mono-tabular text-[0.65rem] ${due.dateTextClass}`}>
+                              · Start Plan: {formatDateShort(planIso)}
+                            </span>
+                          )}
+                          {due.badgeText && (
+                            <span className={`px-1.5 py-0.5 rounded border text-[0.58rem] font-extrabold ${due.badgeClass}`}>
+                              {due.badgeText}
+                            </span>
+                          )}
+                        </div>
+                        <span
+                          className={`px-2 py-0.5 rounded text-[0.64rem] font-extrabold ${
+                            isClosed
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : project.status === 'sent_to_mkt'
+                                ? 'bg-orange-100 text-orange-800'
+                                : 'bg-slate-100 text-slate-600'
+                          }`}
+                        >
+                          {isClosed ? 'CLOSE' : project.status === 'sent_to_mkt' ? 'OPEN' : 'MENUNGGU'}
+                        </span>
+                      </div>
+                      {isClosed && (
+                        <div className="mt-1.5 text-[0.68rem] text-[#3B4B68] flex flex-wrap gap-x-3 gap-y-0.5">
+                          <span>Oleh: <strong>{entry.closedBy || sec}</strong></span>
+                          <span>Waktu: <strong>{formatDateTimeId(entry.closedAtMs)}</strong></span>
+                        </div>
+                      )}
+                      {entry.remarks && (
+                        <p className="mt-2 text-xs text-[#0B162C] bg-white/80 rounded-lg border border-[#E6EDF7] p-2 whitespace-pre-wrap">
+                          {entry.remarks}
+                        </p>
+                      )}
+                      {entry.photoIds.length > 0 && (
+                        <div className="mt-2 flex flex-wrap gap-2">
+                          {entry.photoIds.map((pid) => {
+                            const photo = photoMap[pid];
+                            return photo ? (
+                              <img
+                                key={pid}
+                                src={photo.dataUrl}
+                                alt={photo.caption || sec}
+                                onClick={() =>
+                                  onOpenLightbox({
+                                    src: photo.dataUrl,
+                                    caption: `${sec} — ${project.newAssy}`,
+                                  })
+                                }
+                                className="w-20 h-14 object-cover rounded-lg border border-[#D8E2F0] cursor-zoom-in hover:opacity-90"
+                              />
+                            ) : (
+                              <div
+                                key={pid}
+                                className="w-20 h-14 rounded-lg border border-[#D8E2F0] bg-[#EEF3FA] flex items-center justify-center text-[#64748B]"
+                              >
+                                <ImageIcon className="w-4 h-4" />
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </section>
         </div>
       </div>

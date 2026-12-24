@@ -33,10 +33,7 @@ import {
   CACHE_TTL,
   onCrossTabEvent,
 } from './services/firestoreQuotaCache';
-import {
-  allEngProdSectionsClosed,
-  DEFAULT_WORKSPACE_ID,
-} from './utils/bei';
+import { DEFAULT_WORKSPACE_ID } from './utils/bei';
 import {
   AppTheme,
   applyAppTheme,
@@ -132,7 +129,7 @@ export default function App() {
     []
   );
 
-  // Subscribe ONLY to lightweight active queue (open / in_progress / close_breakdown) when logged in (not Admin).
+  // Subscribe ONLY to lightweight active queue (open / in_progress / close_breakdown / sent_to_mkt) when logged in (not Admin).
   // Protected against F5 refresh storms (45s persistent cache cooldown), multi-tab duplication (single leader tab),
   // and background tab waste (pauses listener if tab stays hidden > 60s).
   const workspaceId = session?.workspaceId || (previewDashboard ? DEFAULT_WORKSPACE_ID : '');
@@ -488,15 +485,15 @@ export default function App() {
     if (session.role === 'eng_production' && session.sectionId) {
       const sec = session.sectionId as EngProdSectionId;
       return activeQueueProjects.filter(
-        (p) => p.requestType === 'RFP' && p.engProdSections[sec]?.status !== 'close'
+        (p) =>
+          p.requestType === 'RFP' &&
+          p.status === 'sent_to_mkt' &&
+          p.engProdSections[sec]?.status !== 'close'
       ).length;
     }
     if (session.role === 'eng_breakdown') {
       return activeQueueProjects.filter(
-        (p) =>
-          p.status !== 'close_breakdown' &&
-          p.status !== 'close' &&
-          (p.requestType === 'RFQ' || allEngProdSectionsClosed(p.engProdSections))
+        (p) => p.status === 'open' || p.status === 'in_progress'
       ).length;
     }
     if (session.role === 'eng_marketing') {

@@ -54,7 +54,7 @@ const ASSIGNABLE_ROLES: Array<{ role: BeiRole; label: string; hint: string }> = 
   { role: 'npd', label: 'NPD', hint: 'Input project baru & kelola antrian' },
   { role: 'eng_production', label: 'ENG Production', hint: '6 section progress drawing (RFP)' },
   { role: 'eng_breakdown', label: 'ENG Breakdown', hint: 'Start Plan & Close Breakdown' },
-  { role: 'eng_marketing', label: 'ENG Marketing', hint: 'Konfirmasi Sent to BEI MKT' },
+  { role: 'eng_marketing', label: 'Send PL to Marketing', hint: 'Kirim PL (RFP → ENG Prod, RFQ → Close Total)' },
   { role: 'manager', label: 'Manager', hint: 'Monitoring & Dashboard (Read-Only)' },
   { role: 'admin', label: 'Admin Lisensi', hint: 'Kelola seluruh lisensi & PIN' },
 ];

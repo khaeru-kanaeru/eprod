@@ -39,7 +39,7 @@ export const DEFAULT_ACCOUNT_NAMES: WorkspaceAccountNames = {
   admin: 'Admin Lisensi',
   npd: 'NPD PIC',
   eng_breakdown: 'ENG Breakdown',
-  eng_marketing: 'ENG Marketing',
+  eng_marketing: 'Send PL to Marketing',
   prod_joint_drawing: 'PIC Joint Drawing',
   prod_housing_drawing: 'PIC Housing Drawing',
   prod_layout_jig: 'PIC Layout Jig',
@@ -168,7 +168,7 @@ export const LICENSE_SLOT_META: readonly LicenseSlotMeta[] = [
     role: 'eng_breakdown',
     sectionId: '',
     title: 'ENG Breakdown',
-    subtitle: 'Jadwal Start Plan & Close Breakdown.',
+    subtitle: 'Jadwal Start Plan (BD & 6 Section) dan Close Breakdown.',
     defaultCode: DEFAULT_PINS.engBreakdownCode,
     defaultName: DEFAULT_ACCOUNT_NAMES.eng_breakdown,
     badgeClass: 'bg-indigo-50 text-indigo-700 border-indigo-200',
@@ -178,8 +178,8 @@ export const LICENSE_SLOT_META: readonly LicenseSlotMeta[] = [
     codeField: 'engMarketingCode',
     role: 'eng_marketing',
     sectionId: '',
-    title: 'ENG Marketing',
-    subtitle: 'Konfirmasi Sent to BEI MKT (Close Total).',
+    title: 'Send PL to Marketing',
+    subtitle: 'Kirim PL ke Marketing (RFP lanjut ENG Prod, RFQ Close Total).',
     defaultCode: DEFAULT_PINS.engMarketingCode,
     defaultName: DEFAULT_ACCOUNT_NAMES.eng_marketing,
     badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
@@ -353,21 +353,21 @@ export const ROLE_META: Record<
   eng_production: {
     label: 'ENG Production',
     shortLabel: 'ENG Prod',
-    description: '6 lisensi section terpisah — khusus item Status Assy RFP.',
+    description: '6 lisensi section terpisah — khusus RFP setelah Send PL to Marketing.',
     badgeClass: 'bg-orange-50 text-orange-700 border-orange-200',
     accentHex: '#ea580c',
   },
   eng_breakdown: {
     label: 'ENG Breakdown',
     shortLabel: 'Breakdown',
-    description: 'Pantau progress 6 section & selesaikan Proses Breakdown.',
+    description: 'Filter antrian NPD, atur Start Plan BD & 6 section, lalu Close Breakdown.',
     badgeClass: 'bg-indigo-50 text-indigo-700 border-indigo-200',
     accentHex: '#4f46e5',
   },
   eng_marketing: {
-    label: 'ENG Marketing',
-    shortLabel: 'Marketing',
-    description: 'Close total item yang sudah Close Breakdown (Sent to BEI MKT).',
+    label: 'Send PL to Marketing',
+    shortLabel: 'Send PL MKT',
+    description: 'Kirim PL untuk item Close Breakdown (RFP → ENG Prod, RFQ → Close Total).',
     badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
     accentHex: '#059669',
   },
@@ -396,9 +396,15 @@ export const STATUS_META: Record<
   },
   close_breakdown: {
     label: 'CLOSE BREAKDOWN',
-    shortLabel: 'CLOSE BD',
+    shortLabel: 'ANTRI PL MKT',
     badgeClass: 'bg-indigo-50 text-indigo-700 border-indigo-200',
     dotClass: 'bg-indigo-500',
+  },
+  sent_to_mkt: {
+    label: 'SEND PL DONE',
+    shortLabel: 'ANTRI PROD',
+    badgeClass: 'bg-cyan-50 text-cyan-800 border-cyan-200',
+    dotClass: 'bg-cyan-500',
   },
   close: {
     label: 'CLOSE TOTAL',
@@ -416,6 +422,7 @@ export function createInitialSectionsMap(): EngProdSectionsMap {
     closedBy: '',
     closedAtMs: null,
     updatedAtMs: null,
+    startPlanDate: '',
   });
   return {
     'Joint Drawing': emptyEntry(),
@@ -467,6 +474,146 @@ export function todayIso(): string {
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
   return `${y}-${m}-${day}`;
+}
+
+export type QueueTargetKind = 'breakdown' | 'marketing' | 'production' | 'monitoring';
+export type DueStatus = 'overdue' | 'today' | 'upcoming' | 'none';
+
+export interface TargetDateInfo {
+  iso: string;
+  label: string;
+}
+
+export interface DueEvaluation {
+  status: DueStatus;
+  diffDays: number | null;
+  badgeText: string;
+  rowClass: string;
+  badgeClass: string;
+  dateTextClass: string;
+}
+
+/**
+ * Resolves the active queue's nearest relevant schedule date (Start Plan / Due / STD Date)
+ * normalized to YYYY-MM-DD for sorting and overdue highlighting.
+ */
+export function getTargetDateForQueue(
+  p: ProjectRecord,
+  queue: QueueTargetKind,
+  sectionId?: EngProdSectionId
+): TargetDateInfo {
+  const pick = (candidates: Array<[string | undefined, string]>): TargetDateInfo => {
+    for (const [raw, label] of candidates) {
+      const parsed = parseDateFlexible(raw);
+      if (parsed) return { iso: parsed, label };
+    }
+    return { iso: '', label: '' };
+  };
+
+  if (queue === 'production') {
+    const secStart = sectionId ? p.engProdSections[sectionId]?.startPlanDate : '';
+    return pick([
+      [secStart, 'Start Plan'],
+      [p.bdStartPlan, 'BD Start'],
+      [p.etdBei, 'ETD BEI'],
+      [p.etaBee, 'ETA BEE'],
+    ]);
+  }
+  if (queue === 'marketing') {
+    return pick([
+      [p.etdBei, 'ETD BEI'],
+      [p.bdFinishPlan, 'BD Finish'],
+      [p.etaBee, 'ETA BEE'],
+    ]);
+  }
+  if (queue === 'breakdown') {
+    return pick([
+      [p.bdStartPlan, 'Start Plan'],
+      [p.bdFinishPlan, 'Finish Plan'],
+      [p.etdBei, 'ETD BEI'],
+      [p.etaBee, 'ETA BEE'],
+    ]);
+  }
+  // monitoring
+  return pick([
+    [p.etdBei, 'ETD BEI'],
+    [p.bdStartPlan, 'Start Plan'],
+    [p.etaBee, 'ETA BEE'],
+  ]);
+}
+
+export function evaluateDueStatus(targetIso: string, isDone = false): DueEvaluation {
+  if (isDone || !targetIso) {
+    return {
+      status: 'none',
+      diffDays: null,
+      badgeText: '',
+      rowClass: '',
+      badgeClass: '',
+      dateTextClass: 'text-[#0B162C]',
+    };
+  }
+  const today = todayIso();
+  const diff = diffDaysIso(today, targetIso);
+  if (diff === null) {
+    return {
+      status: 'none',
+      diffDays: null,
+      badgeText: '',
+      rowClass: '',
+      badgeClass: '',
+      dateTextClass: 'text-[#0B162C]',
+    };
+  }
+  if (diff < 0) {
+    const daysLate = Math.abs(diff);
+    return {
+      status: 'overdue',
+      diffDays: diff,
+      badgeText: `LEWAT ${daysLate} HARI`,
+      rowClass: 'border-l-4 border-l-rose-500 bg-rose-50/70 hover:bg-rose-50',
+      badgeClass: 'bg-rose-100 text-rose-700 border-rose-200',
+      dateTextClass: 'text-rose-700 font-extrabold',
+    };
+  }
+  if (diff === 0) {
+    return {
+      status: 'today',
+      diffDays: 0,
+      badgeText: 'HARI INI',
+      rowClass: 'border-l-4 border-l-amber-500 bg-amber-50/60 hover:bg-amber-50',
+      badgeClass: 'bg-amber-100 text-amber-800 border-amber-200',
+      dateTextClass: 'text-amber-700 font-extrabold',
+    };
+  }
+  return {
+    status: 'upcoming',
+    diffDays: diff,
+    badgeText: diff <= 3 ? `H-${diff}` : '',
+    rowClass: '',
+    badgeClass: diff <= 3 ? 'bg-sky-50 text-sky-700 border-sky-200' : '',
+    dateTextClass: 'text-[#0B162C]',
+  };
+}
+
+/**
+ * Sorts active queue projects with the most overdue / nearest target date at the top.
+ * Undated projects fall below dated items, ordered by newest reportedAtMs first.
+ */
+export function compareProjectsByNearestDue(
+  a: ProjectRecord,
+  b: ProjectRecord,
+  queue: QueueTargetKind,
+  sectionId?: EngProdSectionId
+): number {
+  const isoA = getTargetDateForQueue(a, queue, sectionId).iso;
+  const isoB = getTargetDateForQueue(b, queue, sectionId).iso;
+  if (isoA && isoB && isoA !== isoB) {
+    return isoA.localeCompare(isoB);
+  }
+  if (isoA && !isoB) return -1;
+  if (!isoA && isoB) return 1;
+  return (b.reportedAtMs || 0) - (a.reportedAtMs || 0);
 }
 
 export function formatNumber(n: number | null | undefined, maxDecimals = 1): string {
@@ -827,11 +974,13 @@ export function projectToDashboardRecord(p: ProjectRecord): DashboardRecord {
   const statusLabel =
     p.status === 'close'
       ? 'CLOSE'
-      : p.status === 'close_breakdown'
-        ? 'CLOSE BREAKDOWN'
-        : p.status === 'in_progress'
-          ? 'ON PROGRESS'
-          : 'OPEN';
+      : p.status === 'sent_to_mkt'
+        ? 'SEND PL DONE'
+        : p.status === 'close_breakdown'
+          ? 'CLOSE BREAKDOWN'
+          : p.status === 'in_progress'
+            ? 'ON PROGRESS'
+            : 'OPEN';
 
   return {
     no: p.no,

@@ -1,7 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, Clock, Eye, Loader2, MessageSquare, Search, Send, X } from 'lucide-react';
 import { BeiSession, LightboxState, ProjectRecord } from '../types/bei';
-import { formatDateShort, formatDateTimeId } from '../utils/bei';
+import {
+  compareProjectsByNearestDue,
+  evaluateDueStatus,
+  formatDateShort,
+  formatDateTimeId,
+  getTargetDateForQueue,
+} from '../utils/bei';
 import {
   closeMarketingProject,
   fetchWorkspaceStatusCounts,
@@ -67,15 +73,23 @@ export function EngMarketingPortal({
     };
   }, [session.workspaceId, mutationVersion]);
 
-  // CRITICAL RULE: ENG Marketing ONLY sees items already closed by ENG Breakdown!
+  // CRITICAL RULE: Send PL to Marketing ONLY sees items already closed by ENG Breakdown!
   const readyInActive = useMemo(
     () => activeQueueProjects.filter((p) => p.status === 'close_breakdown'),
     [activeQueueProjects]
   );
 
+  const sentInActiveCount = useMemo(
+    () => activeQueueProjects.filter((p) => p.status === 'sent_to_mkt').length,
+    [activeQueueProjects]
+  );
+
   const q = search.trim().toLowerCase();
   const openList = useMemo(
-    () => readyInActive.filter((p) => matchesSearchText(p, q)),
+    () =>
+      readyInActive
+        .filter((p) => matchesSearchText(p, q))
+        .sort((a, b) => compareProjectsByNearestDue(a, b, 'marketing')),
     [readyInActive, q]
   );
 
@@ -89,21 +103,24 @@ export function EngMarketingPortal({
     return openList.slice(start, start + SERVER_PAGE_SIZE);
   }, [openList, readyPage]);
 
-  // Server-side 33/page pagination for Closed Total
+  // Server-side 33/page pagination for Sent PL (sent_to_mkt + close)
   const closedServerPaginated = useServerPaginatedProjects({
     workspaceId: session.workspaceId,
     enabled: (viewMode === 'list' && tab === 'closed') || viewMode === 'grid',
     pageSize: SERVER_PAGE_SIZE,
-    status: 'close',
+    statusIn: ['sent_to_mkt', 'close'],
     searchQuery: search,
     refreshKey: mutationVersion,
   });
 
   const stats = useMemo(() => {
     const ready = readyInActive.length;
-    const closed = statusCounts?.close ?? 0;
-    return { ready, closed, total: ready + closed };
-  }, [readyInActive.length, statusCounts]);
+    const overdue = readyInActive.filter(
+      (p) => evaluateDueStatus(getTargetDateForQueue(p, 'marketing').iso, false).status === 'overdue'
+    ).length;
+    const closed = (statusCounts?.sentToMkt ?? sentInActiveCount) + (statusCounts?.close ?? 0);
+    return { ready, overdue, closed, total: ready + closed };
+  }, [readyInActive, sentInActiveCount, statusCounts]);
 
   const handleConfirmSend = async () => {
     if (!sendProject) return;
@@ -113,18 +130,19 @@ export function EngMarketingPortal({
         session,
         sendProject,
         mktComment,
-        session.displayName || 'ENG Marketing'
+        session.displayName || 'Send PL to Marketing'
       );
-      onToast(
-        `Project #${sendProject.no} berhasil Sent to BEI MKT (CLOSE TOTAL).`,
-        'success'
-      );
+      const nextMsg =
+        sendProject.requestType === 'RFQ'
+          ? `Project #${sendProject.no} (RFQ) selesai Send PL to Marketing dan langsung CLOSE TOTAL.`
+          : `Project #${sendProject.no} (RFP) selesai Send PL to Marketing dan diteruskan ke antrian ENG Production.`;
+      onToast(nextMsg, 'success');
       setSendProject(null);
       setMktComment('');
       onDataMutated();
       closedServerPaginated.refresh();
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Gagal menyelesaikan kirim ke Marketing.', 'error');
+      onToast(err instanceof Error ? err.message : 'Gagal menyelesaikan Send PL to Marketing.', 'error');
     } finally {
       setSaving(false);
     }
@@ -139,25 +157,33 @@ export function EngMarketingPortal({
         <div>
           <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md border border-emerald-200 bg-emerald-50 text-[0.68rem] font-extrabold uppercase tracking-wider text-emerald-700 mb-1.5">
             <Send className="w-3.5 h-3.5" />
-            ENG Marketing — Sent to BEI MKT
+            Send PL to Marketing
           </div>
           <h1 className="font-display font-extrabold text-xl sm:text-2xl text-[#0B162C] tracking-tight">
-            Portal ENG Marketing — Close Total
+            Portal Send PL to Marketing
           </h1>
           <p className="text-xs text-[#64748B] mt-0.5">
-            Hanya menampilkan item yang sudah berstatus <strong>CLOSE BREAKDOWN</strong>. Konfirmasi <strong>Sent to BEI MKT</strong> akan mencatat tanggal &amp; jam dan menyatakan project <strong>CLOSE TOTAL</strong>.
+            Hanya menampilkan item yang sudah <strong>CLOSE BREAKDOWN</strong>. Setelah dikirim: <strong>RFP</strong> diteruskan ke <strong>ENG Production (6 section)</strong>, sedangkan <strong>RFQ</strong> langsung <strong>CLOSE TOTAL</strong>. Diurutkan dari due date terdekat.
           </p>
         </div>
 
         <div className="flex items-center gap-2">
           <div className="px-3.5 py-2 rounded-xl border border-indigo-200 bg-indigo-50">
-            <div className="text-[0.62rem] font-extrabold uppercase text-indigo-700">Open (Siap MKT)</div>
+            <div className="text-[0.62rem] font-extrabold uppercase text-indigo-700">Antri Send PL</div>
             <div className="font-display font-extrabold text-xl font-mono-tabular text-indigo-700 leading-none mt-0.5">
               {stats.ready.toLocaleString('id-ID')}
             </div>
           </div>
+          {stats.overdue > 0 && (
+            <div className="px-3.5 py-2 rounded-xl border border-rose-200 bg-rose-50">
+              <div className="text-[0.62rem] font-extrabold uppercase text-rose-700">Lewat Deadline</div>
+              <div className="font-display font-extrabold text-xl font-mono-tabular text-rose-700 leading-none mt-0.5">
+                {stats.overdue.toLocaleString('id-ID')}
+              </div>
+            </div>
+          )}
           <div className="px-3.5 py-2 rounded-xl border border-emerald-200 bg-emerald-50">
-            <div className="text-[0.62rem] font-extrabold uppercase text-emerald-700">Closed Total</div>
+            <div className="text-[0.62rem] font-extrabold uppercase text-emerald-700">Sudah Dikirim</div>
             <div className="font-display font-extrabold text-xl font-mono-tabular text-emerald-700 leading-none mt-0.5">
               {stats.closed.toLocaleString('id-ID')}
             </div>
@@ -178,7 +204,7 @@ export function EngMarketingPortal({
                   : 'text-[#3B4B68] hover:text-[#0B162C]'
               }`}
             >
-              Open · Siap Sent MKT ({stats.ready.toLocaleString('id-ID')})
+              Open · Siap Send PL ({stats.ready.toLocaleString('id-ID')})
             </button>
             <button
               type="button"
@@ -189,18 +215,18 @@ export function EngMarketingPortal({
                   : 'text-[#3B4B68] hover:text-[#0B162C]'
               }`}
             >
-              Closed Total ({stats.closed.toLocaleString('id-ID')})
+              Terkirim ({stats.closed.toLocaleString('id-ID')})
             </button>
           </div>
         ) : (
           <div className="text-xs font-semibold text-[#3B4B68] flex flex-wrap items-center gap-2 px-1">
-            <span>Perbandingan Status ENG Marketing:</span>
+            <span>Perbandingan Status Send PL to Marketing:</span>
             <span className="font-mono-tabular font-bold text-indigo-700">
-              {openList.length} Open
+              {openList.length} Antri
             </span>
             <span className="text-[#94A3B8]" aria-hidden="true">·</span>
             <span className="font-mono-tabular font-bold text-emerald-700">
-              {(closedServerPaginated.totalCount ?? stats.closed).toLocaleString('id-ID')} Closed Total
+              {(closedServerPaginated.totalCount ?? stats.closed).toLocaleString('id-ID')} Terkirim
             </span>
           </div>
         )}
@@ -231,9 +257,9 @@ export function EngMarketingPortal({
                   <th className="px-3 py-2.5">No</th>
                   <th className="px-3 py-2.5">Assy No &amp; Customer</th>
                   <th className="px-3 py-2.5">Tipe</th>
-                  <th className="px-3 py-2.5">CCT / Order</th>
+                  <th className="px-3 py-2.5">Due Date / ETD</th>
                   <th className="px-3 py-2.5">Close Breakdown</th>
-                  <th className="px-3 py-2.5">Sent to BEI MKT</th>
+                  <th className="px-3 py-2.5">Send PL to MKT</th>
                   <th className="px-3 py-2.5">Status</th>
                   <th className="px-3 py-2.5 text-right">Aksi</th>
                 </tr>
@@ -244,7 +270,7 @@ export function EngMarketingPortal({
                     <td colSpan={8} className="px-4 py-12 text-center text-[#64748B]">
                       <div className="inline-flex items-center gap-2 font-semibold">
                         <Loader2 className="w-4 h-4 animate-spin text-emerald-600" />
-                        Memuat 33 riwayat Close Total dari server…
+                        Memuat 33 riwayat Send PL dari server…
                       </div>
                     </td>
                   </tr>
@@ -252,87 +278,112 @@ export function EngMarketingPortal({
                   <tr>
                     <td colSpan={8} className="px-4 py-12 text-center text-[#64748B]">
                       {tab === 'ready'
-                        ? 'Belum ada item yang berstatus CLOSE BREAKDOWN untuk dikirim ke Marketing.'
-                        : 'Belum ada riwayat item yang CLOSE TOTAL.'}
+                        ? 'Belum ada item yang berstatus CLOSE BREAKDOWN untuk Send PL to Marketing.'
+                        : 'Belum ada riwayat item yang sudah dikirim.'}
                     </td>
                   </tr>
                 ) : (
-                  listItems.map((p) => (
-                    <tr
-                      key={p.id}
-                      onClick={() => setDetailProject(p)}
-                      className="hover:bg-[#F4F8FF] cursor-pointer transition-colors"
-                    >
-                      <td className="px-3 py-3 font-mono-tabular font-extrabold text-[#1D6BFF] whitespace-nowrap">
-                        <span>#{p.no}</span>
-                      </td>
-                      <td className="px-3 py-3">
-                        <div className="font-mono-tabular font-bold text-[#0B162C]">
-                          {p.newAssy}
-                        </div>
-                        <div className="text-[0.68rem] text-[#64748B]">
-                          {p.customer} · {p.model || '—'} · {p.plant}
-                        </div>
-                      </td>
-                      <td className="px-3 py-3">
-                        <span
-                          className={`inline-flex px-2 py-0.5 rounded border text-[0.65rem] font-extrabold ${
-                            p.requestType === 'RFP'
-                              ? 'bg-orange-50 border-orange-200 text-orange-700'
-                              : 'bg-slate-100 border-slate-200 text-slate-700'
-                          }`}
-                        >
-                          {p.requestType}
-                        </span>
-                      </td>
-                      <td className="px-3 py-3 font-mono-tabular text-[0.68rem]">
-                        <div className="font-bold text-[#0B162C]">{p.cct || '—'} CCT</div>
-                        <div className="text-[#64748B]">{formatDateShort(p.orderDate)}</div>
-                      </td>
-                      <td className="px-3 py-3 font-mono-tabular text-[0.68rem] text-[#3B4B68] whitespace-nowrap">
-                        <div>{formatDateTimeId(p.breakdownClosedAtMs)}</div>
-                        <div className="text-[#64748B]">{p.breakdownClosedBy}</div>
-                      </td>
-                      <td className="px-3 py-3 font-mono-tabular text-[0.68rem] text-emerald-700 whitespace-nowrap">
-                        {p.sentToMktAtMs ? (
-                          <>
-                            <div className="font-bold">{formatDateTimeId(p.sentToMktAtMs)}</div>
-                            <div className="text-[#64748B]">{p.mktClosedBy}</div>
-                          </>
-                        ) : (
-                          <span className="text-[#64748B]">Menunggu kirim</span>
-                        )}
-                      </td>
-                      <td className="px-3 py-3">
-                        <ProjectStatusBadge status={p.status} />
-                      </td>
-                      <td className="px-3 py-3 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
-                        <div className="inline-flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => setDetailProject(p)}
-                            className="h-8 px-2.5 rounded-lg border border-[#D8E2F0] bg-white hover:bg-[#EEF3FA] text-xs font-bold text-[#3B4B68] inline-flex items-center gap-1 cursor-pointer"
+                  listItems.map((p) => {
+                    const isSent = p.status === 'sent_to_mkt' || p.status === 'close';
+                    const target = getTargetDateForQueue(p, 'marketing');
+                    const due = evaluateDueStatus(target.iso, isSent);
+
+                    return (
+                      <tr
+                        key={p.id}
+                        onClick={() => setDetailProject(p)}
+                        className={`cursor-pointer transition-colors ${
+                          due.rowClass || 'hover:bg-[#F4F8FF]'
+                        }`}
+                      >
+                        <td className="px-3 py-3 font-mono-tabular font-extrabold text-[#1D6BFF] whitespace-nowrap">
+                          <span>#{p.no}</span>
+                        </td>
+                        <td className="px-3 py-3">
+                          <div className="font-mono-tabular font-bold text-[#0B162C]">
+                            {p.newAssy}
+                          </div>
+                          <div className="text-[0.68rem] text-[#64748B]">
+                            {p.customer} · {p.model || '—'} · {p.plant}
+                          </div>
+                        </td>
+                        <td className="px-3 py-3">
+                          <span
+                            className={`inline-flex px-2 py-0.5 rounded border text-[0.65rem] font-extrabold ${
+                              p.requestType === 'RFP'
+                                ? 'bg-orange-50 border-orange-200 text-orange-700'
+                                : 'bg-slate-100 border-slate-200 text-slate-700'
+                            }`}
                           >
-                            <Eye className="w-3.5 h-3.5" />
-                            Detail
-                          </button>
-                          {p.status === 'close_breakdown' && (
+                            {p.requestType}
+                          </span>
+                        </td>
+                        <td className="px-3 py-3 font-mono-tabular text-[0.68rem] whitespace-nowrap">
+                          {target.iso ? (
+                            <div className="space-y-0.5">
+                              <div className={`font-bold ${due.dateTextClass}`}>
+                                {formatDateShort(target.iso)}
+                              </div>
+                              <div className="flex items-center gap-1 text-[0.62rem] text-[#64748B]">
+                                <span>{target.label}</span>
+                                {due.badgeText && (
+                                  <span
+                                    className={`px-1.5 py-0.2 rounded border text-[0.58rem] font-extrabold ${due.badgeClass}`}
+                                  >
+                                    {due.badgeText}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          ) : (
+                            <span className="text-[#94A3B8]">—</span>
+                          )}
+                        </td>
+                        <td className="px-3 py-3 font-mono-tabular text-[0.68rem] text-[#3B4B68] whitespace-nowrap">
+                          <div>{formatDateTimeId(p.breakdownClosedAtMs)}</div>
+                          <div className="text-[#64748B]">{p.breakdownClosedBy}</div>
+                        </td>
+                        <td className="px-3 py-3 font-mono-tabular text-[0.68rem] text-emerald-700 whitespace-nowrap">
+                          {p.sentToMktAtMs ? (
+                            <>
+                              <div className="font-bold">{formatDateTimeId(p.sentToMktAtMs)}</div>
+                              <div className="text-[#64748B]">{p.mktClosedBy}</div>
+                            </>
+                          ) : (
+                            <span className="text-[#64748B]">Menunggu kirim</span>
+                          )}
+                        </td>
+                        <td className="px-3 py-3">
+                          <ProjectStatusBadge status={p.status} />
+                        </td>
+                        <td className="px-3 py-3 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                          <div className="inline-flex items-center gap-1.5">
                             <button
                               type="button"
-                              onClick={() => {
-                                setSendProject(p);
-                                setMktComment(p.mktComment || '');
-                              }}
-                              className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-display font-bold inline-flex items-center gap-1.5 shadow-sm cursor-pointer"
+                              onClick={() => setDetailProject(p)}
+                              className="h-8 px-2.5 rounded-lg border border-[#D8E2F0] bg-white hover:bg-[#EEF3FA] text-xs font-bold text-[#3B4B68] inline-flex items-center gap-1 cursor-pointer"
                             >
-                              <Send className="w-3.5 h-3.5" />
-                              Sent to BEI MKT
+                              <Eye className="w-3.5 h-3.5" />
+                              Detail
                             </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))
+                            {p.status === 'close_breakdown' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSendProject(p);
+                                  setMktComment(p.mktComment || '');
+                                }}
+                                className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-display font-bold inline-flex items-center gap-1.5 shadow-sm cursor-pointer"
+                              >
+                                <Send className="w-3.5 h-3.5" />
+                                Send PL
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -381,10 +432,10 @@ export function EngMarketingPortal({
                 <Clock className="w-4 h-4 text-indigo-600 shrink-0" />
                 <div>
                   <h2 className="font-display font-extrabold text-sm text-indigo-950">
-                    OPEN — Siap Sent to BEI MKT
+                    OPEN — Siap Send PL to Marketing
                   </h2>
                   <p className="text-[0.68rem] text-indigo-800/80">
-                    Sudah Close Breakdown dan menunggu konfirmasi kirim ke Marketing
+                    Diurutkan dari due date terdekat (RFP lanjut ENG Prod, RFQ Close Total)
                   </p>
                 </div>
               </div>
@@ -395,62 +446,78 @@ export function EngMarketingPortal({
 
             {pagedOpenList.length === 0 ? (
               <div className="px-4 py-12 text-center text-xs text-[#64748B]">
-                Tidak ada antrian OPEN untuk dikirim ke BEI Marketing.
+                Tidak ada antrian OPEN untuk Send PL to Marketing.
               </div>
             ) : (
               <div className="divide-y divide-[#E6EDF7] max-h-[64vh] overflow-y-auto">
-                {pagedOpenList.map((p) => (
-                  <div
-                    key={p.id}
-                    onClick={() => setDetailProject(p)}
-                    className="px-4 py-3 hover:bg-[#F8FAFD] cursor-pointer transition-colors space-y-2"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2 text-xs">
-                          <span className="font-mono-tabular font-extrabold text-[#1D6BFF]">
-                            #{p.no}
-                          </span>
-                          <span className="text-[0.68rem] font-bold text-[#3B4B68]">
-                            {p.plant} · {p.requestType}
-                          </span>
-                          <ProjectStatusBadge status={p.status} compact />
+                {pagedOpenList.map((p) => {
+                  const target = getTargetDateForQueue(p, 'marketing');
+                  const due = evaluateDueStatus(target.iso, false);
+                  return (
+                    <div
+                      key={p.id}
+                      onClick={() => setDetailProject(p)}
+                      className={`px-4 py-3 cursor-pointer transition-colors space-y-2 ${
+                        due.rowClass || 'hover:bg-[#F8FAFD]'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2 text-xs">
+                            <span className="font-mono-tabular font-extrabold text-[#1D6BFF]">
+                              #{p.no}
+                            </span>
+                            <span className="text-[0.68rem] font-bold text-[#3B4B68]">
+                              {p.plant} · {p.requestType}
+                            </span>
+                            <ProjectStatusBadge status={p.status} compact />
+                            {due.badgeText && (
+                              <span
+                                className={`px-1.5 py-0.5 rounded border text-[0.6rem] font-extrabold ${due.badgeClass}`}
+                              >
+                                {due.badgeText}
+                              </span>
+                            )}
+                          </div>
+                          <div className="font-mono-tabular font-bold text-sm text-[#0B162C] mt-0.5 truncate">
+                            {p.newAssy}
+                          </div>
+                          <div className="text-[0.68rem] text-[#64748B]">
+                            {p.customer} · {p.model || '—'} ·{' '}
+                            <span className={`font-mono-tabular ${due.dateTextClass}`}>
+                              {target.label ? `${target.label}: ${formatDateShort(target.iso)}` : '—'}
+                            </span>
+                          </div>
                         </div>
-                        <div className="font-mono-tabular font-bold text-sm text-[#0B162C] mt-0.5 truncate">
-                          {p.newAssy}
-                        </div>
-                        <div className="text-[0.68rem] text-[#64748B]">
-                          {p.customer} · {p.model || '—'} · CCT {p.cct || '—'} · Close BD: <span className="font-mono-tabular">{formatDateTimeId(p.breakdownClosedAtMs)}</span>
-                        </div>
-                      </div>
 
-                      <div
-                        className="flex items-center gap-1.5 shrink-0"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => setDetailProject(p)}
-                          className="h-8 px-2.5 rounded-lg border border-[#D8E2F0] bg-white hover:bg-[#EEF3FA] text-xs font-bold text-[#3B4B68] inline-flex items-center gap-1 cursor-pointer"
+                        <div
+                          className="flex items-center gap-1.5 shrink-0"
+                          onClick={(e) => e.stopPropagation()}
                         >
-                          <Eye className="w-3.5 h-3.5" />
-                          Detail
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSendProject(p);
-                            setMktComment(p.mktComment || '');
-                          }}
-                          className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-display font-bold inline-flex items-center gap-1 shadow-sm cursor-pointer whitespace-nowrap"
-                        >
-                          <Send className="w-3.5 h-3.5" />
-                          Sent MKT
-                        </button>
+                          <button
+                            type="button"
+                            onClick={() => setDetailProject(p)}
+                            className="h-8 px-2.5 rounded-lg border border-[#D8E2F0] bg-white hover:bg-[#EEF3FA] text-xs font-bold text-[#3B4B68] inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            Detail
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSendProject(p);
+                              setMktComment(p.mktComment || '');
+                            }}
+                            className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-display font-bold inline-flex items-center gap-1 shadow-sm cursor-pointer whitespace-nowrap"
+                          >
+                            <Send className="w-3.5 h-3.5" />
+                            Send PL
+                          </button>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
 
@@ -477,10 +544,10 @@ export function EngMarketingPortal({
                 <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                 <div>
                   <h2 className="font-display font-extrabold text-sm text-emerald-950">
-                    CLOSED — Sudah Close Total (BEI MKT)
+                    TERKIRIM — Sudah Send PL to Marketing
                   </h2>
                   <p className="text-[0.68rem] text-emerald-800/80">
-                    Riwayat project yang telah selesai dikirim ke BEI Marketing
+                    Mencakup item Antri ENG Production (RFP) &amp; Close Total
                   </p>
                 </div>
               </div>
@@ -544,8 +611,8 @@ export function EngMarketingPortal({
                       <div className="flex items-center gap-1.5 min-w-0">
                         <MessageSquare className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                         <span className="truncate">
-                          <strong>{p.mktClosedBy || 'ENG Marketing'}</strong>
-                          {p.mktComment ? `: ${p.mktComment}` : ' · Sent to BEI MKT'}
+                          <strong>{p.mktClosedBy || 'Send PL to Marketing'}</strong>
+                          {p.mktComment ? `: ${p.mktComment}` : ' · PL terkirim'}
                         </span>
                       </div>
                       <span className="font-mono-tabular shrink-0">{formatDateTimeId(p.sentToMktAtMs)}</span>
@@ -565,7 +632,7 @@ export function EngMarketingPortal({
               hasMore={closedServerPaginated.hasMore}
               loading={closedServerPaginated.loading}
               isSearchMode={closedServerPaginated.isSearchMode}
-              label="closed total"
+              label="terkirim"
               onFirst={closedServerPaginated.goFirst}
               onPrev={closedServerPaginated.goPrev}
               onNext={closedServerPaginated.goNext}
@@ -575,7 +642,7 @@ export function EngMarketingPortal({
         </div>
       )}
 
-      {/* Confirm Sent to BEI MKT Modal */}
+      {/* Confirm Send PL to Marketing Modal */}
       {sendProject && (
         <div
           className="fixed inset-0 z-100 bg-slate-950/60 backdrop-blur-[2px] flex items-center justify-center p-4"
@@ -586,10 +653,12 @@ export function EngMarketingPortal({
             <div className="px-5 py-3.5 bg-gradient-to-r from-[#065F46] via-[#059669] to-[#10B981] text-white border-b border-emerald-900/20 flex items-center justify-between gap-2">
               <div>
                 <div className="text-[0.66rem] font-extrabold uppercase tracking-wider text-emerald-100">
-                  Konfirmasi Close Total
+                  {sendProject.requestType === 'RFP'
+                    ? 'Teruskan ke ENG Production'
+                    : 'Konfirmasi Close Total'}
                 </div>
                 <h2 className="font-display font-extrabold text-base text-white">
-                  Sent to BEI MKT — #{sendProject.no}
+                  Send PL to Marketing — #{sendProject.no}
                 </h2>
               </div>
               <button
@@ -610,18 +679,26 @@ export function EngMarketingPortal({
               </div>
               <div>
                 <label className="block text-[0.68rem] font-extrabold uppercase text-[#3B4B68] mb-1">
-                  MKT Comment (Opsional)
+                  Catatan / Comment (Opsional)
                 </label>
                 <textarea
                   rows={3}
                   value={mktComment}
                   onChange={(e) => setMktComment(e.target.value)}
-                  placeholder="Catatan pengiriman ke BEI MKT…"
+                  placeholder="Catatan Send PL to Marketing…"
                   className="w-full p-2.5 rounded-lg border border-[#D8E2F0] bg-[#F8FAFD] focus:bg-white focus:border-[#1D6BFF] outline-none text-xs text-[#0B162C]"
                 />
               </div>
               <p className="text-[0.68rem] text-[#64748B]">
-                Tanggal &amp; jam akan dicatat otomatis dan status project menjadi <strong>CLOSE TOTAL</strong> (tidak dapat diubah lagi).
+                {sendProject.requestType === 'RFP' ? (
+                  <>
+                    Tanggal &amp; jam dicatat otomatis. Karena tipe <strong>RFP</strong>, item akan masuk ke antrian <strong>ENG Production (6 section)</strong>.
+                  </>
+                ) : (
+                  <>
+                    Tanggal &amp; jam dicatat otomatis. Karena tipe <strong>RFQ</strong>, status project langsung menjadi <strong>CLOSE TOTAL</strong>.
+                  </>
+                )}
               </p>
             </div>
             <div className="px-5 py-3.5 border-t border-[#D8E2F0] bg-[#F8FAFD] flex justify-end gap-2">
@@ -639,7 +716,11 @@ export function EngMarketingPortal({
                 className="h-9 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-display font-bold inline-flex items-center gap-1.5 shadow-sm cursor-pointer disabled:opacity-50"
               >
                 <CheckCircle2 className="w-4 h-4" />
-                {saving ? 'Menyimpan…' : 'Close Total & Kirim'}
+                {saving
+                  ? 'Menyimpan…'
+                  : sendProject.requestType === 'RFP'
+                    ? 'Kirim PL → ENG Prod'
+                    : 'Kirim PL & Close Total'}
               </button>
             </div>
           </div>

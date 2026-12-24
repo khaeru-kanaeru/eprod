@@ -153,7 +153,31 @@ service cloud.firestore {
         entry.remarks is string &&
         entry.remarks.size() <= 1500 &&
         entry.photoIds is list &&
-        entry.photoIds.size() <= 5;
+        entry.photoIds.size() <= 5 &&
+        (!('startPlanDate' in entry) || isOptString(entry.startPlanDate, 40));
+    }
+
+    function sectionUnchangedExceptStartPlan(nextE, prevE) {
+      return nextE is map &&
+        prevE is map &&
+        nextE.status == prevE.status &&
+        nextE.remarks == prevE.remarks &&
+        nextE.photoIds == prevE.photoIds &&
+        (!('closedBy' in prevE) || nextE.closedBy == prevE.closedBy) &&
+        (!('closedAtMs' in prevE) || nextE.closedAtMs == prevE.closedAtMs) &&
+        (!('startPlanDate' in nextE) || isOptString(nextE.startPlanDate, 40));
+    }
+
+    function onlySectionStartPlansValid(nextSections, prevSections) {
+      return nextSections is map &&
+        prevSections is map &&
+        nextSections.keys().size() == 6 &&
+        sectionUnchangedExceptStartPlan(nextSections.joint_drawing, prevSections.joint_drawing) &&
+        sectionUnchangedExceptStartPlan(nextSections.housing_drawing, prevSections.housing_drawing) &&
+        sectionUnchangedExceptStartPlan(nextSections.layout_jig, prevSections.layout_jig) &&
+        sectionUnchangedExceptStartPlan(nextSections.js_acc, prevSections.js_acc) &&
+        sectionUnchangedExceptStartPlan(nextSections.drawing_visual, prevSections.drawing_visual) &&
+        sectionUnchangedExceptStartPlan(nextSections.js_finishing, prevSections.js_finishing);
     }
 
     function isValidSectionsMap(sections) {
@@ -513,7 +537,7 @@ service cloud.firestore {
             data.etdBei is string && data.etdBei.size() <= 40 &&
             data.etaBee is string && data.etaBee.size() <= 40 &&
             data.totalPo is number && data.totalPo >= 0 &&
-            data.status in ['open', 'in_progress', 'close_breakdown', 'close'] &&
+            data.status in ['open', 'in_progress', 'close_breakdown', 'sent_to_mkt', 'close'] &&
             data.engProdSections is map && data.engProdSections.keys().size() == 6 &&
             data.bdStartPlan is string && data.bdStartPlan.size() <= 40 &&
             data.bdStartAct is string && data.bdStartAct.size() <= 40 &&
@@ -555,49 +579,61 @@ service cloud.firestore {
 
         function canEngProdUpdate(secKey, next, prev, changed) {
           return prev.requestType == 'RFP' &&
-            prev.status in ['open', 'in_progress'] &&
-            next.status in ['open', 'in_progress'] &&
+            prev.status == 'sent_to_mkt' &&
+            (
+              next.status == 'sent_to_mkt' ||
+              (next.status == 'close' && allSixSectionsClosed(next.engProdSections))
+            ) &&
             changed.hasOnly(['engProdSections', 'status', 'actorCode', 'updatedAt']) &&
             next.engProdSections.diff(prev.engProdSections).affectedKeys().hasOnly([secKey]) &&
-            isValidSectionEntry(next.engProdSections[secKey]);
+            isValidSectionEntry(next.engProdSections[secKey]) &&
+            (
+              !('startPlanDate' in prev.engProdSections[secKey]) ||
+              next.engProdSections[secKey].startPlanDate == prev.engProdSections[secKey].startPlanDate
+            );
         }
 
         function canEngBreakdownUpdate(next, prev, changed) {
-          return prev.status in ['open', 'in_progress', 'close_breakdown'] && (
-            (
-              prev.status in ['open', 'in_progress'] &&
-              next.status in ['open', 'in_progress'] &&
-              changed.hasOnly([
-                'bdStartPlan', 'bdStartAct', 'bdFinishPlan', 'bdFinishAct',
-                'engComment', 'beeComment', 'status', 'actorCode', 'updatedAt'
-              ])
-            ) ||
-            (
-              prev.status in ['open', 'in_progress'] &&
-              next.status == 'close_breakdown' &&
-              (prev.requestType == 'RFQ' || allSixSectionsClosed(prev.engProdSections)) &&
-              next.breakdownClosedAtMs is number &&
-              next.breakdownClosedBy.size() >= 1 &&
-              changed.hasOnly([
-                'bdStartPlan', 'bdStartAct', 'bdFinishPlan', 'bdFinishAct',
-                'engComment', 'beeComment', 'breakdownClosedBy', 'breakdownClosedAtMs',
-                'status', 'actorCode', 'updatedAt'
-              ])
-            ) ||
-            (
-              prev.status == 'close_breakdown' &&
-              next.status == 'close_breakdown' &&
-              changed.hasOnly([
-                'bdStartPlan', 'bdStartAct', 'bdFinishPlan', 'bdFinishAct',
-                'engComment', 'beeComment', 'actorCode', 'updatedAt'
-              ])
-            )
-          );
+          let sectionsValid = !changed.hasAny(['engProdSections']) ||
+            onlySectionStartPlansValid(next.engProdSections, prev.engProdSections);
+          return prev.status in ['open', 'in_progress', 'close_breakdown', 'sent_to_mkt'] &&
+            sectionsValid && (
+              (
+                prev.status in ['open', 'in_progress'] &&
+                next.status in ['open', 'in_progress'] &&
+                changed.hasOnly([
+                  'bdStartPlan', 'bdStartAct', 'bdFinishPlan', 'bdFinishAct',
+                  'engComment', 'beeComment', 'engProdSections', 'status', 'actorCode', 'updatedAt'
+                ])
+              ) ||
+              (
+                prev.status in ['open', 'in_progress'] &&
+                next.status == 'close_breakdown' &&
+                next.breakdownClosedAtMs is number &&
+                next.breakdownClosedBy.size() >= 1 &&
+                changed.hasOnly([
+                  'bdStartPlan', 'bdStartAct', 'bdFinishPlan', 'bdFinishAct',
+                  'engComment', 'beeComment', 'engProdSections', 'breakdownClosedBy',
+                  'breakdownClosedAtMs', 'status', 'actorCode', 'updatedAt'
+                ])
+              ) ||
+              (
+                prev.status in ['close_breakdown', 'sent_to_mkt'] &&
+                next.status == prev.status &&
+                changed.hasOnly([
+                  'bdStartPlan', 'bdStartAct', 'bdFinishPlan', 'bdFinishAct',
+                  'engComment', 'beeComment', 'engProdSections', 'actorCode', 'updatedAt'
+                ])
+              )
+            );
         }
 
         function canEngMarketingUpdate(next, prev, changed) {
           return prev.status == 'close_breakdown' &&
-            next.status == 'close' &&
+            (
+              (prev.requestType == 'RFQ' && next.status == 'close') ||
+              (prev.requestType == 'RFP' && next.status == 'sent_to_mkt')
+            ) &&
             next.sentToMktAtMs is number &&
             next.sentToMktDate.size() >= 1 &&
             next.mktClosedBy.size() >= 1 &&

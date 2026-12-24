@@ -1,7 +1,7 @@
 import { ClipboardEvent, ChangeEvent, useEffect, useState } from 'react';
 import { CheckCircle2, ImagePlus, Trash2, Upload, X } from 'lucide-react';
 import { BeiSession, EngProdSectionId, LightboxState, ProjectRecord } from '../types/bei';
-import { compressImageToDataUrl } from '../utils/bei';
+import { compressImageToDataUrl, formatDateShort } from '../utils/bei';
 import {
   closeEngProdSection,
   fetchProjectPhoto,
@@ -180,6 +180,7 @@ export function SectionCloseModal({
             </h2>
             <div className="text-[0.7rem] text-white/85 truncate">
               {project.customer} • {project.model || '—'} • {project.plant}
+              {entry?.startPlanDate ? ` • Start Plan: ${formatDateShort(entry.startPlanDate)}` : ''}
             </div>
           </div>
           <button
